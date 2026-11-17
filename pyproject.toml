@@ -1,0 +1,57 @@
+[project]
+name = "staat-mcp"
+version = "0.1.0"
+description = "MCP server (FastMCP) exposing STAAT backend APIs as typed tools for an AI agent, secured with Entra ID + On-Behalf-Of"
+readme = "README.md"
+authors = [
+    { name = "pkmuru", email = "pkmuru@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "anyio>=4.16.0",
+    "fastmcp>=4.2,<5",
+    "httpx2>=2.16.2",
+    "msal>=1.39.0",
+    "pydantic-settings[yaml]>=2.16.3",
+    "pyjwt>=2.15.1",
+    "structlog>=26.1.0",
+    "typer>=0.29.1",
+    "uvicorn>=0.54.0",
+]
+
+[project.scripts]
+staat-mcp = "staat_mcp.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.5",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning:websockets.*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # "…" and "→" in messages and docs are intentional
+
+[tool.pyright]
+include = ["src", "tests", "dev"]
+pythonVersion = "3.13"
+typeCheckingMode = "standard"

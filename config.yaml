@@ -1,0 +1,80 @@
+# STAAT Assist MCP server: all settings. Committed, so no secrets here.
+#
+# Layering (highest priority first):
+#   1. environment variables  STAAT_MCP__<SECTION>__<KEY>, e.g. STAAT_MCP__AUTH__CLIENT_SECRET
+#                             or STAAT_MCP__BACKENDS__ORDERS__BASE_URL  (deployments, Kubernetes secrets)
+#   2. config.local.yaml      next to this file, gitignored: secrets + personal overrides
+#                             (copy config.local.example.yaml)
+#   3. this file
+# Another file: `staat-mcp serve --config config.test.yaml` (its overlay is then config.test.local.yaml).
+# Unknown keys are an error, so a typo stops startup instead of being silently ignored.
+# Every setting with its default: src/staat_mcp/settings.py
+
+server:
+  name: staat-assist
+  # Optional intro the agent reads before one line per enabled feature (each feature's own
+  # `instructions`). Describe what the tools do for the user, never how they are served.
+  instructions: ""
+  host: 0.0.0.0
+  port: 8000
+  path: /mcp
+  public_url: http://localhost:8000   # how clients reach this server (OAuth metadata)
+  stateless: true                     # no MCP session state: any replica can serve any request
+  cors_origins: []                    # browser clients only, e.g. [http://localhost:6274] for the MCP Inspector
+
+# Entra ID app registration of THIS server. The agent sends the user's token for
+# api://<client_id>/access_as_user; it is exchanged (On-Behalf-Of) for each backend's scopes.
+auth:
+  enabled: true                       # false: local development only, no token is required or validated
+  tenant_id: ""
+  client_id: ""
+  client_secret: ""                   # secret: config.local.yaml or STAAT_MCP__AUTH__CLIENT_SECRET
+  required_scopes: [access_as_user]   # short names from "Expose an API"
+  accept_v1_tokens: true              # also accept v1 tokens (iss https://sts.windows.net/<tenant>/)
+
+# TLS verification for every outgoing call: backends, Entra ID token endpoint, JWKS.
+#   false            accept any certificate (TLS-inspecting corporate proxies). Logged loudly at startup.
+#   true             verify against the default trust store
+#   /path/to/ca.pem  verify against this CA bundle (the right fix once the corporate root is available)
+tls:
+  verify: false
+
+logging:
+  level: INFO                         # DEBUG: tracebacks, token cache hits, msal + httpx2 internals
+  format: console                     # console (coloured, for people) | json (for log collectors)
+  payloads: false                     # tool arguments/results and backend bodies (contains client data)
+  http_trace: false                   # every backend request/response in full, SSE events one by one
+  show_tokens: false                  # false: tokens appear as "…a1b2c3 aud=… scp=… exp_in=54m"
+  max_body_chars: 4000
+  levels: {}                          # per-logger overrides, e.g. {msal: DEBUG, uvicorn.access: INFO}
+
+# Feature areas (business domains): true = its tools are offered to the agent as <feature>_<tool>.
+# A feature that is not listed here is off. Add new ones in src/staat_mcp/features/ (copy _template.py).
+features:
+  orders: true                        # orders_get, orders_search
+  assistant: true                     # assistant_ask, assistant_chat
+  diagnostics: false                  # whoami / check_backend: development only (config.local.yaml)
+
+# The services tools call. A tool names one with backend("<name>").
+#   auth: obo          the user's token exchanged for `scopes` (On-Behalf-Of)       [default]
+#         app          this server's own token for `scopes` (client credentials)
+#         passthrough  the user's token unchanged
+#         api_key      `api_key` in header `api_key_header` (secret: config.local.yaml)
+#         none         no Authorization header
+backends:
+  # Local stand-in: `uv run dev/mock_backend.py` serves both on port 9000.
+  orders:
+    base_url: http://localhost:9000
+    auth: none
+    timeout_seconds: 30
+    # Real backend:
+    # base_url: https://orders.internal
+    # auth: obo
+    # scopes: [api://orders-api/.default]
+
+  assistant:
+    base_url: http://localhost:9000
+    auth: none
+    timeout_seconds: 30                # connect/write budget and non-streamed calls
+    stream_idle_timeout_seconds: 120   # longest silence allowed between two SSE events
+    stream_total_timeout_seconds: 300  # whole stream, start to finish

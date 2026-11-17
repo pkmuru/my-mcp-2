@@ -1,0 +1,21 @@
+# Copy to config.local.yaml (gitignored). Values here override config.yaml, key by key.
+# Put secrets and personal settings here; never in config.yaml.
+
+auth:
+  tenant_id: 00000000-0000-0000-0000-000000000000
+  client_id: 00000000-0000-0000-0000-000000000000
+  client_secret: change-me
+  # enabled: false            # run without Entra ID against the mock backend
+
+features:
+  diagnostics: true           # diagnostics_whoami / diagnostics_check_backend for troubleshooting
+
+logging:
+  level: DEBUG
+  payloads: true
+  # http_trace: true          # full wire log
+  # show_tokens: true         # raw tokens in the wire log (local only)
+
+# backends:
+#   orders:
+#     api_key: change-me      # only for auth: api_key
