@@ -121,3 +121,5 @@ def test_shipped_config_is_valid() -> None:
     # Read without the developer's config.local.yaml: diagnostics must be off in the committed file.
     shipped = yaml.safe_load((root / "config.yaml").read_text())
     assert shipped["features"]["diagnostics"] is False
+    # The file release builds ship to Azure must load too: a typo there would stop the server there.
+    assert set(load_settings(root / "config.azure.yaml").backends) == {"contacts", "insights"}

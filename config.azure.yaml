@@ -1,0 +1,55 @@
+# STAAT Assist MCP server on Azure App Service. The release build ships this file as config.yaml
+# (release-instructions.md). Committed, so no secrets here: auth.client_secret is the App Service
+# application setting STAAT_MCP__AUTH__CLIENT_SECRET.
+#
+# What each setting does: config.yaml. Every setting with its default: src/staat_mcp/settings.py.
+# Replace every CHANGE-ME before a release. An application setting STAAT_MCP__<SECTION>__<KEY> still
+# overrides any value here, without a rebuild.
+
+server:
+  name: staat-assist
+  instructions: ""
+  public_url: https://CHANGE-ME-app-name.azurewebsites.net
+  stateless: true
+
+auth:
+  enabled: true
+  tenant_id: CHANGE-ME-tenant-id
+  client_id: CHANGE-ME-client-id    # this server's app registration
+  required_scopes: [access_as_user]
+  accept_v1_tokens: true
+
+tls:
+  verify: true                        # false only behind a TLS-inspecting proxy
+
+logging:
+  level: INFO
+  format: console
+
+features:
+  orders: false                       # samples; their backends are the local mock
+  assistant: false
+  contacts: true                      # contacts_search
+  insights: true                      # insights_get
+  diagnostics: false
+
+backends:
+  # Both are the STAAT Assist Lookup Service today. This server's app registration needs the
+  # delegated permission access_as_user on it, with admin consent.
+  contacts:
+    base_url: https://CHANGE-ME-lookup-host
+    auth: obo
+    scopes: [api://CHANGE-ME-lookup-api-client-id/.default]
+    timeout_seconds: 30
+    endpoints:
+      search: /api/contact-lookup/search       # contacts_search
+    probe_path: /openapi/v1.json
+
+  insights:
+    base_url: https://CHANGE-ME-lookup-host
+    auth: obo
+    scopes: [api://CHANGE-ME-lookup-api-client-id/.default]
+    timeout_seconds: 60                # an insight document takes two STAAT insights calls of up to 30s each
+    endpoints:
+      document: /api/insight-documents-lookup  # insights_get
+    probe_path: /openapi/v1.json
