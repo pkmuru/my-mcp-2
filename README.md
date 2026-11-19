@@ -6,8 +6,9 @@ Built with [FastMCP](https://gofastmcp.com) 4, managed with [uv](https://docs.as
 ```
 AI agent ──────user token──▶ staat-mcp ──▶ orders backend      (REST)
  (MCP over HTTP)                validates the  ──▶ assistant backend   (SSE, streamed live)
-                                token, runs the ──▶ ...
-                                tool, gets an OBO token per backend
+                                token, runs the ──▶ lookup service     (REST: contacts, insight documents)
+                                tool, gets an  ──▶ ...
+                                OBO token per backend
 ```
 
 - **Auth:** the agent sends the user's Entra ID access token for this server. It is validated
@@ -28,6 +29,7 @@ AI agent ──────user token──▶ staat-mcp ──▶ orders backen
 
 - [Quick start](#quick-start)
 - [Configuration](#configuration)
+- [Contacts and insight documents](#contacts-and-insight-documents)
 - [Add a tool](#add-a-tool)
 - [Add a backend](#add-a-backend)
 - [Add a feature area](#add-a-feature-area)
@@ -55,6 +57,8 @@ uv run staat-mcp serve --reload            # terminal 2: http://localhost:8000/m
 uv run fastmcp list http://localhost:8000/mcp
 uv run fastmcp call http://localhost:8000/mcp orders_get order_id=ORD-1001
 uv run fastmcp call http://localhost:8000/mcp assistant_ask question="What is the house view?"
+uv run fastmcp call http://localhost:8000/mcp contacts_search last_name=gavinski
+uv run fastmcp call http://localhost:8000/mcp insights_get client_id=512937600
 ```
 
 **With Entra ID.** Fill in `auth.tenant_id`, `auth.client_id` and `auth.client_secret` in
@@ -115,6 +119,42 @@ Backend `auth` modes:
 | `passthrough` | The user's token unchanged. Only for backends that accept tokens issued for this server |
 | `api_key` | `api_key` in the `api_key_header` header |
 | `none` | No `Authorization` header |
+
+## Contacts and insight documents
+
+Two features call the STAAT Assist Lookup Service (`app-lookup-api`, backend `lookup`):
+
+| Tool | Lookup service endpoint | Returns |
+|---|---|---|
+| `contacts_search` | `POST /api/contact-lookup/search` | Clients matching a name, client id, phone number or free text, each with its `client_id`, date of birth, addresses, phones and accounts |
+| `insights_get` | `POST /api/insight-documents-lookup` | One client's insight document (retention pack), as `markdown` (default) or `text` |
+
+The agent drives the flow: `contacts_search`, then it lists the matches and asks the user which
+client they mean, then `insights_get` with that client's id. The tool descriptions tell the agent
+to do this, so it works with any MCP client and with `stateless: true`.
+
+- **Splits.** The lookup service returns only clients in the user's splits (its `user-splits.json`)
+  and only their accounts in those splits. A user without splits gets a message saying so.
+- **GPN.** `insights_get` has no GPN argument. The lookup service reads the financial advisor's GPN
+  from the `gpn` claim of the token it receives, so the agent can only read documents as the user.
+- **HTML** is not offered: it is the source page, many times the size of the markdown.
+
+Real backend, in `config.local.yaml` or the environment (`config.yaml` has the commented values):
+
+```yaml
+backends:
+  lookup:
+    base_url: https://<lookup-host>
+    auth: obo
+    scopes: [api://<lookup-api-client-id>/.default]
+    probe_path: /openapi/v1.json
+```
+
+1. Give this server's app registration the delegated permission `access_as_user` on the lookup
+   API, and grant admin consent.
+2. On the lookup API's app registration, emit the `gpn` optional claim. The OBO token is issued for
+   the lookup API, so its claims come from that registration.
+3. List the user in the lookup API's `user-splits.json`.
 
 ## Add a tool
 
@@ -321,9 +361,11 @@ src/staat_mcp/
     __init__.py                FEATURES list, mounting, the server instructions the agent reads
     orders.py                  orders_get, orders_search (REST reference)
     assistant.py               assistant_ask, assistant_chat (SSE references: decoded / passthrough)
+    contacts.py                contacts_search (lookup service)
+    insights.py                insights_get (lookup service)
     diagnostics.py             diagnostics_whoami, diagnostics_check_backend
     _template.py               copy-me for a new domain
-dev/mock_backend.py            stand-in backends (REST, typed SSE, /echo) for local runs and tests
+dev/mock_backend.py            stand-in backends (REST, typed SSE, lookup service, /echo) for local runs and tests
 tests/                         pytest; no network, no Entra ID
   test_<feature>.py            one file per feature (test_orders.py is the one to copy)
   test_server.py               tool names and instructions the agent sees

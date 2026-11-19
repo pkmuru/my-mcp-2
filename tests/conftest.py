@@ -51,10 +51,17 @@ def settings_for(**overrides: Any) -> Settings:
     data: dict[str, Any] = {
         "auth": {"enabled": False},
         "logging": {"level": "DEBUG", "payloads": True},
-        "features": {"orders": True, "assistant": True, "diagnostics": True},
+        "features": {
+            "orders": True,
+            "assistant": True,
+            "contacts": True,
+            "insights": True,
+            "diagnostics": True,
+        },
         "backends": {
             "orders": {"base_url": "http://mock", "auth": "none"},
             "assistant": {"base_url": "http://mock", "auth": "none"},
+            "lookup": {"base_url": "http://mock", "auth": "none"},
         },
     }
     for key, value in overrides.items():

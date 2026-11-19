@@ -209,4 +209,4 @@ def test_unknown_backend_is_logged_with_the_configured_ones() -> None:
     with capture_logs() as logs, pytest.raises(ToolError) as caught:
         backend("nope")
     assert str(caught.value) == "The nope service is not configured on this server."
-    assert logs[-1]["configured"] == ["assistant", "orders", "svc"]
+    assert logs[-1]["configured"] == ["assistant", "lookup", "orders", "svc"]

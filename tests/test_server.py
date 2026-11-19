@@ -14,6 +14,8 @@ async def test_tool_names(server: FastMCP) -> None:
         "orders_search",
         "assistant_ask",
         "assistant_chat",
+        "contacts_search",
+        "insights_get",
         "diagnostics_whoami",
         "diagnostics_check_backend",
     }
@@ -30,11 +32,23 @@ async def test_instructions_list_the_enabled_features() -> None:
     async with Client(build_server(settings)) as client:
         instructions = client.instructions
         names = {tool.name for tool in await client.list_tools()}
-    assert names == {"orders_get", "orders_search", "assistant_ask", "assistant_chat"}
+    assert names == {
+        "orders_get",
+        "orders_search",
+        "assistant_ask",
+        "assistant_chat",
+        "contacts_search",
+        "insights_get",
+    }
     assert instructions is not None
     lines = instructions.splitlines()
     assert lines[0] == "Tools for STAAT Assist users."
-    assert [line.split(":")[0] for line in lines[1:]] == ["orders_* tools", "assistant_* tools"]
+    assert [line.split(":")[0] for line in lines[1:]] == [
+        "orders_* tools",
+        "assistant_* tools",
+        "contacts_* tools",
+        "insights_* tools",
+    ]
 
 
 async def test_unlisted_feature_is_off() -> None:

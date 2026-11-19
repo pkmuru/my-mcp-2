@@ -17,4 +17,4 @@ async def test_check_backend(server: FastMCP) -> None:
     assert [step["step"] for step in ok["steps"]] == ["config", "token", "http"]
     assert "GET http://mock -> 200" in ok["steps"][2]["detail"]
     assert missing is not None and missing["ok"] is False
-    assert "configured: assistant, orders" in missing["steps"][0]["detail"]
+    assert "configured: assistant, lookup, orders" in missing["steps"][0]["detail"]

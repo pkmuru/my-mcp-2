@@ -15,13 +15,15 @@ import structlog
 from fastmcp import FastMCP
 
 from ..settings import Settings
-from . import assistant, diagnostics, orders
+from . import assistant, contacts, diagnostics, insights, orders
 
 log = structlog.get_logger(__name__)
 
 FEATURES: list[FastMCP] = [
     orders.mcp,
     assistant.mcp,
+    contacts.mcp,
+    insights.mcp,
     diagnostics.mcp,
 ]
 
