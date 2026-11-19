@@ -108,9 +108,14 @@ def check(
     )
     out.print(f"tls.verify: {settings.tls.verify}")
 
-    backends = Table("backend", "auth", "base_url", "scopes", title="Backends", title_justify="left")
+    backends = Table(
+        "backend", "auth", "base_url", "scopes", "endpoints", title="Backends", title_justify="left"
+    )
     for name, backend in sorted(settings.backends.items()):
-        backends.add_row(name, backend.auth, backend.base_url, ", ".join(backend.scopes) or "-")
+        endpoints = "\n".join(f"{endpoint}: {path}" for endpoint, path in backend.endpoints.items())
+        backends.add_row(
+            name, backend.auth, backend.base_url, ", ".join(backend.scopes) or "-", endpoints or "-"
+        )
     out.print(backends)
 
     from .app import build_server

@@ -2,7 +2,8 @@
 
 - `mock_backend_app`: dev/mock_backend.py (the same stand-in used for manual runs), reached through
   httpx2.ASGITransport, so tool tests exercise real HTTP semantics including SSE.
-- `make_settings`: a Settings with test defaults, without reading config.yaml.
+- `make_settings`: a Settings with test defaults. Of config.yaml it only takes the backends' endpoint
+  paths, so the tools are tested against exactly the paths the committed configuration names.
 - `FakeTokens`: records token requests and hands out recognisable fake tokens.
 """
 
@@ -14,6 +15,7 @@ from typing import Any
 
 import httpx2
 import pytest
+import yaml
 from fastmcp import FastMCP
 
 from staat_mcp.app import build_server
@@ -47,6 +49,12 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name)
 
 
+def _shipped_endpoints(name: str) -> dict[str, str]:
+    """backends.<name>.endpoints of the committed config.yaml (not config.local.yaml)."""
+    shipped = yaml.safe_load((ROOT / "config.yaml").read_text())
+    return shipped["backends"][name]["endpoints"]
+
+
 def settings_for(**overrides: Any) -> Settings:
     data: dict[str, Any] = {
         "auth": {"enabled": False},
@@ -59,9 +67,8 @@ def settings_for(**overrides: Any) -> Settings:
             "diagnostics": True,
         },
         "backends": {
-            "orders": {"base_url": "http://mock", "auth": "none"},
-            "assistant": {"base_url": "http://mock", "auth": "none"},
-            "lookup": {"base_url": "http://mock", "auth": "none"},
+            name: {"base_url": "http://mock", "auth": "none", "endpoints": _shipped_endpoints(name)}
+            for name in ("orders", "assistant", "contacts", "insights")
         },
     }
     for key, value in overrides.items():

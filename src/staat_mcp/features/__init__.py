@@ -7,7 +7,8 @@ Name features and tools after what they do for the user, never after how they ar
 To add a feature:
   1. copy _template.py to <domain>.py and write its tools,
   2. import it below and add `<domain>.mcp` to FEATURES,
-  3. add `<domain>: true` under `features:` (and its backend under `backends:`) in config.yaml.
+  3. add `<domain>: true` under `features:` in config.yaml, and its backend under `backends:` with
+     the paths of the endpoints its tools name under `endpoints:`.
 Authentication, logging and error handling of the main server apply to it automatically.
 """
 

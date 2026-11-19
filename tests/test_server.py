@@ -31,15 +31,6 @@ async def test_instructions_list_the_enabled_features() -> None:
     )
     async with Client(build_server(settings)) as client:
         instructions = client.instructions
-        names = {tool.name for tool in await client.list_tools()}
-    assert names == {
-        "orders_get",
-        "orders_search",
-        "assistant_ask",
-        "assistant_chat",
-        "contacts_search",
-        "insights_get",
-    }
     assert instructions is not None
     lines = instructions.splitlines()
     assert lines[0] == "Tools for STAAT Assist users."

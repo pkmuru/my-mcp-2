@@ -3,8 +3,9 @@
 Tools (agent-facing names): contacts_search.
 
 Each match carries the client id that insights_get takes, so the usual flow is: contacts_search,
-the user picks one of the clients, then insights_get. The lookup service only returns clients in
-the user's splits, and limits each client's accounts to those splits.
+the user picks one of the clients, then insights_get. Backend: `contacts` (today the STAAT Assist
+Lookup Service). It only returns clients in the user's splits, and limits each client's accounts to
+those splits.
 
 The backend's contact (camelCase, every field of the index) is reduced to what helps a person tell
 clients apart: name, date of birth, addresses, phones and accounts, as short readable strings.
@@ -148,7 +149,7 @@ async def search(
         raise ToolError("Give a name, client id, phone number or free text to search for.")
 
     try:
-        data = await backend("lookup").post("/api/contact-lookup/search", json=body)
+        data = await backend("contacts").post("search", json=body)
     except BackendError as exc:
         if exc.status == 403 and "split" in exc.body.lower():
             raise ToolError(

@@ -40,7 +40,9 @@ async def test_http_trace_logs_traffic_with_tokens_masked(
     token = jwt.encode({"aud": "api://orders", "exp": int(time.time()) + 600}, "k" * 32, algorithm="HS256")
     settings = settings_for(
         logging={"level": "INFO", "http_trace": True},
-        backends={"svc": {"base_url": "https://svc", "auth": "passthrough"}},
+        backends={
+            "svc": {"base_url": "https://svc", "auth": "passthrough", "endpoints": {"orders": "/orders"}}
+        },
         auth={"enabled": True, "tenant_id": "t", "client_id": "c"},
     )
     setup_logging(settings.logging)
@@ -48,7 +50,7 @@ async def test_http_trace_logs_traffic_with_tokens_masked(
     transport = httpx2.MockTransport(lambda _: httpx2.Response(200, json={"id": 1}))
     set_runtime(Runtime(settings=settings, tokens=FakeTokens(settings), transport=transport))
 
-    await backend("svc").post("/orders", json={"q": "x"})
+    await backend("svc").post("orders", json={"q": "x"})
 
     err = capsys.readouterr().err
     assert "--> POST https://svc/orders" in err and '{"q":"x"}' in err

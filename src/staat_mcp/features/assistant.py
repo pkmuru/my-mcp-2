@@ -49,7 +49,7 @@ async def ask(question: Question, ctx: Context) -> AssistantAnswer:
     The answer streams while it is generated and can take a while; the full text is returned at the end.
     """
     result = await backend("assistant").stream(
-        "POST", "/chat", json={"question": question}, decoder=sse.typed(), ctx=ctx
+        "POST", "chat", json={"question": question}, decoder=sse.typed(), ctx=ctx
     )
     return AssistantAnswer(answer=result.text, followups=[str(item) for item in result.followups])
 
@@ -62,6 +62,6 @@ async def chat(question: Question, ctx: Context) -> AssistantAnswer:
     status, text and follow-up events. The full answer is returned at the end.
     """
     result = await backend("assistant").stream(
-        "POST", "/chat", json={"question": question}, decoder=sse.typed(), ctx=ctx, passthrough=True
+        "POST", "chat", json={"question": question}, decoder=sse.typed(), ctx=ctx, passthrough=True
     )
     return AssistantAnswer(answer=result.text, followups=[str(item) for item in result.followups])

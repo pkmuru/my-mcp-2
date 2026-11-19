@@ -2,11 +2,12 @@
 
 Tools (agent-facing names): insights_get.
 
-The document is looked up by client id, which contacts_search finds. The financial advisor's GPN is
-not an argument: the lookup service takes it from the signed-in user's token, so the agent can only
-read documents as the user it acts for.
+The document is looked up by client id, which contacts_search finds. Backend: `insights` (today the
+STAAT Assist Lookup Service, configured separately from `contacts` so the two can move apart). The
+financial advisor's GPN is not an argument: the service takes it from the signed-in user's token, so
+the agent can only read documents as the user it acts for.
 
-The lookup service also renders HTML, but that is the source page, many times the size of the
+The service also renders HTML, but that is the source page, many times the size of the
 markdown and no easier to reason over, so it is not offered.
 """
 
@@ -56,9 +57,7 @@ async def get(
     """
     client_id = client_id.strip()
     try:
-        data = await backend("lookup").post(
-            "/api/insight-documents-lookup", json={"clientId": client_id, "format": format}
-        )
+        data = await backend("insights").post("document", json={"clientId": client_id, "format": format})
     except BackendError as exc:
         if exc.status == 404:  # no relationship for the client, or no document for the relationship
             raise ToolError(

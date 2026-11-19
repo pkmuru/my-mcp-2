@@ -53,7 +53,9 @@ logging:
 features:
   orders: true                        # orders_get, orders_search
   assistant: true                     # assistant_ask, assistant_chat
-  diagnostics: false                  # whoami / check_backend: development only (config.local.yaml)
+  contacts: true                      # contacts_search
+  insights: true                      # insights_get
+  diagnostics: false                 # whoami / check_backend: development only (config.local.yaml)
 
 # The services tools call. A tool names one with backend("<name>").
 #   auth: obo          the user's token exchanged for `scopes` (On-Behalf-Of)       [default]
@@ -61,12 +63,18 @@ features:
 #         passthrough  the user's token unchanged
 #         api_key      `api_key` in header `api_key_header` (secret: config.local.yaml)
 #         none         no Authorization header
+# endpoints: the paths the tools call, by name, relative to base_url. Tools name the endpoint, so a
+# backend that moves one is changed here (or in config.local.yaml / STAAT_MCP__BACKENDS__<NAME>__
+# ENDPOINTS__<ENDPOINT>), not in code. {name} is a path parameter the tool fills in.
 backends:
   # Local stand-in: `uv run dev/mock_backend.py` serves both on port 9000.
   orders:
     base_url: http://localhost:9000
     auth: none
     timeout_seconds: 30
+    endpoints:
+      order: /orders/{order_id}        # orders_get
+      search: /orders                  # orders_search
     # Real backend:
     # base_url: https://orders.internal
     # auth: obo
@@ -78,3 +86,35 @@ backends:
     timeout_seconds: 30                # connect/write budget and non-streamed calls
     stream_idle_timeout_seconds: 120   # longest silence allowed between two SSE events
     stream_total_timeout_seconds: 300  # whole stream, start to finish
+    endpoints:
+      chat: /chat                      # assistant_ask, assistant_chat (SSE)
+
+  # Contact search. Today the STAAT Assist Lookup Service (app-lookup-api) serves it; it only
+  # returns clients in the user's splits (its user-splits.json).
+  contacts:
+    base_url: http://localhost:9000
+    auth: none
+    timeout_seconds: 30
+    endpoints:
+      search: /api/contact-lookup/search       # contacts_search
+    # Real backend. This server's app registration needs the delegated permission access_as_user
+    # on that API (admin consent).
+    # base_url: https://<contacts-host>
+    # auth: obo
+    # scopes: [api://<contacts-api-client-id>/.default]
+    # probe_path: /openapi/v1.json     # reachability only: anonymous, so it does not test the token
+
+  # Insight documents. Today also the Lookup Service; it may be a different service (and app
+  # registration) from contacts. It takes the advisor's GPN from the gpn claim of the token it
+  # receives, so its app registration must emit that optional claim.
+  insights:
+    base_url: http://localhost:9000
+    auth: none
+    timeout_seconds: 60                # an insight document takes two STAAT insights calls of up to 30s each
+    endpoints:
+      document: /api/insight-documents-lookup  # insights_get
+    # Real backend, same consent as contacts but on this API:
+    # base_url: https://<insights-host>
+    # auth: obo
+    # scopes: [api://<insights-api-client-id>/.default]
+    # probe_path: /openapi/v1.json

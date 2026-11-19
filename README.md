@@ -6,7 +6,7 @@ Built with [FastMCP](https://gofastmcp.com) 4, managed with [uv](https://docs.as
 ```
 AI agent ──────user token──▶ staat-mcp ──▶ orders backend      (REST)
  (MCP over HTTP)                validates the  ──▶ assistant backend   (SSE, streamed live)
-                                token, runs the ──▶ lookup service     (REST: contacts, insight documents)
+                                token, runs the ──▶ contacts, insights (REST, the lookup service today)
                                 tool, gets an  ──▶ ...
                                 OBO token per backend
 ```
@@ -108,7 +108,26 @@ Everything is YAML; there is no `.env`. Sources are deep-merged, highest priorit
 | `tls` | `verify`: `false` (accept any certificate), `true`, or a CA bundle path |
 | `logging` | `level`, `format` (`console`/`json`), `payloads`, `http_trace`, `show_tokens`, `max_body_chars`, `levels` |
 | `features` | `<name>: true` or `false`; a feature that is not listed is off |
-| `backends` | `<name>: {base_url, auth, scopes, headers, timeout_seconds, stream_idle_timeout_seconds, stream_total_timeout_seconds, api_key, api_key_header, probe_path}` |
+| `backends` | `<name>: {base_url, auth, scopes, endpoints, headers, timeout_seconds, stream_idle_timeout_seconds, stream_total_timeout_seconds, api_key, api_key_header, probe_path}` |
+
+Backend `endpoints` are the paths the tools call, by name, relative to `base_url`. A tool names
+the endpoint (`backend("contacts").post("search", ...)`), never the path, so when a backend moves an
+endpoint you change the configuration, not the code. `{name}` in a path is a path parameter that
+the tool fills in, percent-encoded:
+
+```yaml
+backends:
+  orders:
+    endpoints:
+      order: /orders/{order_id}      # orders_get
+      search: /orders                # orders_search
+```
+
+Override a single path the usual way, in `config.local.yaml` or with
+`STAAT_MCP__BACKENDS__ORDERS__ENDPOINTS__ORDER=/v2/orders/{order_id}`. The other endpoints keep
+their values. `uv run staat-mcp check` lists the endpoints in effect.
+
+The HTTP method and the request body stay in the tool, because the tool builds the body.
 
 Backend `auth` modes:
 
@@ -122,39 +141,50 @@ Backend `auth` modes:
 
 ## Contacts and insight documents
 
-Two features call the STAAT Assist Lookup Service (`app-lookup-api`, backend `lookup`):
+Two features, each with its own backend entry: `contacts` and `insights`. Today the STAAT Assist
+Lookup Service (`app-lookup-api`) serves both, but they are configured separately so either can move
+to another service (base URL, app registration, scopes) without touching the other.
 
-| Tool | Lookup service endpoint | Returns |
-|---|---|---|
-| `contacts_search` | `POST /api/contact-lookup/search` | Clients matching a name, client id, phone number or free text, each with its `client_id`, date of birth, addresses, phones and accounts |
-| `insights_get` | `POST /api/insight-documents-lookup` | One client's insight document (retention pack), as `markdown` (default) or `text` |
+| Tool | Backend | Endpoint | Returns |
+|---|---|---|---|
+| `contacts_search` | `contacts` | `POST /api/contact-lookup/search` | Clients matching a name, client id, phone number or free text, each with its `client_id`, date of birth, addresses, phones and accounts |
+| `insights_get` | `insights` | `POST /api/insight-documents-lookup` | One client's insight document (retention pack), as `markdown` (default) or `text` |
 
 The agent drives the flow: `contacts_search`, then it lists the matches and asks the user which
 client they mean, then `insights_get` with that client's id. The tool descriptions tell the agent
 to do this, so it works with any MCP client and with `stateless: true`.
 
-- **Splits.** The lookup service returns only clients in the user's splits (its `user-splits.json`)
+- **Splits.** The contacts service returns only clients in the user's splits (its `user-splits.json`)
   and only their accounts in those splits. A user without splits gets a message saying so.
-- **GPN.** `insights_get` has no GPN argument. The lookup service reads the financial advisor's GPN
+- **GPN.** `insights_get` has no GPN argument. The insights service reads the financial advisor's GPN
   from the `gpn` claim of the token it receives, so the agent can only read documents as the user.
 - **HTML** is not offered: it is the source page, many times the size of the markdown.
 
-Real backend, in `config.local.yaml` or the environment (`config.yaml` has the commented values):
+Real backend, in `config.local.yaml` or the environment (`config.yaml` has the commented values).
+The endpoint paths (`contacts.endpoints.search`, `insights.endpoints.document`) are already in
+`config.yaml`; override them too if the real service uses other paths:
 
 ```yaml
 backends:
-  lookup:
-    base_url: https://<lookup-host>
+  contacts:
+    base_url: https://<contacts-host>
     auth: obo
-    scopes: [api://<lookup-api-client-id>/.default]
+    scopes: [api://<contacts-api-client-id>/.default]
+    probe_path: /openapi/v1.json     # reachability only: anonymous, so it does not test the token
+  insights:
+    base_url: https://<insights-host>
+    auth: obo
+    scopes: [api://<insights-api-client-id>/.default]
     probe_path: /openapi/v1.json
 ```
 
-1. Give this server's app registration the delegated permission `access_as_user` on the lookup
-   API, and grant admin consent.
-2. On the lookup API's app registration, emit the `gpn` optional claim. The OBO token is issued for
-   the lookup API, so its claims come from that registration.
-3. List the user in the lookup API's `user-splits.json`.
+While both are the Lookup Service, both entries carry its host and `api://<lookup-api-client-id>/.default`.
+
+1. Give this server's app registration the delegated permission `access_as_user` on each API
+   (the contacts one and the insights one), and grant admin consent.
+2. On the insights API's app registration, emit the `gpn` optional claim. The OBO token is issued
+   for that API, so its claims come from that registration.
+3. List the user in the contacts service's `user-splits.json` (the Lookup Service's today).
 
 ## Add a tool
 
@@ -180,7 +210,19 @@ class Account(BaseModel):
 @mcp.tool(annotations={"readOnlyHint": True})
 async def get(account_id: Annotated[str, Field(description="Account number")]) -> Account:
     """Get one account's balance. Use when the user asks how much is in a specific account."""
-    return Account.model_validate(await backend("accounts").get(f"/accounts/{account_id}"))
+    data = await backend("accounts").get("account", path_params={"account_id": account_id})
+    return Account.model_validate(data)
+```
+
+```yaml
+# config.yaml
+backends:
+  accounts:
+    base_url: https://accounts.internal
+    auth: obo
+    scopes: [api://accounts-api/.default]
+    endpoints:
+      account: /accounts/{account_id}
 ```
 
 | Part | What it does |
@@ -191,6 +233,7 @@ async def get(account_id: Annotated[str, Field(description="Account number")]) -
 | Annotated arguments | The input schema. FastMCP validates it, and the agent sees the descriptions and constraints |
 | Return model | Output schema plus structured result. `validation_alias` maps the backend's field names to yours |
 | `backend("accounts")` | The `backends.accounts` config: URL, auth, timeouts, logging and error mapping. Methods are `.get` / `.post` / `.put` / `.patch` / `.delete` / `.request` / `.stream` |
+| `"account"`, `path_params` | The endpoint name: its path is `backends.accounts.endpoints.account`. `path_params` fills in `{account_id}` |
 | `readOnlyHint` | Set it for tools that only read |
 
 - **Backend errors** become a `BackendError` (a `ToolError`). The agent gets a service-level
@@ -203,7 +246,8 @@ async def get(account_id: Annotated[str, Field(description="Account number")]) -
 ## Add a backend
 
 1. Add an entry under `backends:` in `config.yaml`. For `obo` or `app`, include `scopes`
-   (usually `api://<backend app id>/.default`).
+   (usually `api://<backend app id>/.default`). Under `endpoints:`, give the path of each endpoint
+   the tools name.
 2. Put secrets in `config.local.yaml` or `STAAT_MCP__BACKENDS__<NAME>__API_KEY`.
 3. For `obo`, give this server's app registration a delegated permission on the backend API and
    grant admin consent.
@@ -220,7 +264,8 @@ references; `diagnostics` holds the troubleshooting tools. To add one:
    template's docstring has a checklist.
 2. In `src/staat_mcp/features/__init__.py`: `from . import <domain>` and add `<domain>.mcp` to
    `FEATURES`.
-3. In `config.yaml`: `<domain>: true` under `features:`, and its backend under `backends:`.
+3. In `config.yaml`: `<domain>: true` under `features:`, and its backend under `backends:` with the
+   endpoints its tools call.
 4. Copy `tests/test_orders.py` to `tests/test_<domain>.py`, add the endpoints to
    `dev/mock_backend.py`, and add the tool names to `tests/test_server.py`.
 
@@ -235,7 +280,7 @@ small function.
 
 ```python
 result = await backend("assistant").stream(
-    "POST", "/chat", json={"question": question}, decoder=sse.typed(), ctx=ctx
+    "POST", "chat", json={"question": question}, decoder=sse.typed(), ctx=ctx
 )
 return AssistantAnswer(answer=result.text, followups=result.followups)
 ```
@@ -270,7 +315,7 @@ event unchanged, in SSE format, instead of the decoded text. `assistant_chat` is
 
 ```python
 result = await backend("assistant").stream(
-    "POST", "/chat", json={"question": question}, decoder=sse.typed(), ctx=ctx, passthrough=True
+    "POST", "chat", json={"question": question}, decoder=sse.typed(), ctx=ctx, passthrough=True
 )
 ```
 
@@ -361,8 +406,8 @@ src/staat_mcp/
     __init__.py                FEATURES list, mounting, the server instructions the agent reads
     orders.py                  orders_get, orders_search (REST reference)
     assistant.py               assistant_ask, assistant_chat (SSE references: decoded / passthrough)
-    contacts.py                contacts_search (lookup service)
-    insights.py                insights_get (lookup service)
+    contacts.py                contacts_search (backend contacts)
+    insights.py                insights_get (backend insights)
     diagnostics.py             diagnostics_whoami, diagnostics_check_backend
     _template.py               copy-me for a new domain
 dev/mock_backend.py            stand-in backends (REST, typed SSE, lookup service, /echo) for local runs and tests

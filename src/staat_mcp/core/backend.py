@@ -1,7 +1,11 @@
 """Calling a backend from a tool.
 
-    order  = await backend("orders").get(f"/orders/{order_id}")
-    answer = await backend("assistant").stream("POST", "/chat", json={...}, decoder=sse.typed(), ctx=ctx)
+    order  = await backend("orders").get("order", path_params={"order_id": order_id})
+    answer = await backend("assistant").stream("POST", "chat", json={...}, decoder=sse.typed(), ctx=ctx)
+
+A tool names an endpoint ("order"), not a path: the path is backends.<name>.endpoints.<endpoint> in
+config.yaml (order: /orders/{order_id}), so a backend that moves or renames an endpoint is a config
+change, not a code change. The HTTP method and the body stay in the tool, which builds the body.
 
 Each call:
   - is authorized the way backends.<name>.auth says (OBO, app token, passthrough, API key, none),
@@ -17,7 +21,9 @@ id carry everything a developer needs: URL, status, body, root cause and a hint.
 """
 
 import time
+from collections.abc import Mapping
 from typing import Any
+from urllib.parse import quote
 
 import anyio
 import httpx2
@@ -52,6 +58,23 @@ class BackendClient:
 
     def url(self, path: str = "") -> str:
         return f"{self.cfg.base_url}/{path.lstrip('/')}" if path else self.cfg.base_url
+
+    def endpoint_url(self, endpoint: str, path_params: Mapping[str, Any] | None = None) -> str:
+        """The URL of backends.<name>.endpoints.<endpoint>, with its {parameters} filled in.
+
+        Values are percent-encoded, so each stays one path segment ("a/b" cannot reach another path).
+        """
+        path = self.cfg.endpoints.get(endpoint)
+        if path is None:
+            log.error(
+                f"endpoint is not configured: add it under backends.{self.name}.endpoints in config.yaml",
+                backend=self.name,
+                endpoint=endpoint,
+                configured=sorted(self.cfg.endpoints),
+            )
+            raise ToolError(with_reference(f"The {self.name} service is not configured on this server."))
+        encoded = {name: quote(str(value), safe="") for name, value in (path_params or {}).items()}
+        return self.url(path.format_map(encoded))
 
     # --- authorization -------------------------------------------------------------------------
 
@@ -156,14 +179,18 @@ class BackendClient:
     async def request(
         self,
         method: str,
-        path: str = "",
+        endpoint: str,
         *,
+        path_params: Mapping[str, Any] | None = None,
         params: dict[str, Any] | None = None,
         json: Any = None,
         headers: dict[str, str] | None = None,
     ) -> Any:
-        """Call the backend. Returns the parsed JSON body (None when empty), or the text if not JSON."""
-        url = self.url(path)
+        """Call one of the backend's endpoints (see endpoint_url).
+
+        Returns the parsed JSON body (None when empty), or the text if it is not JSON.
+        """
+        url = self.endpoint_url(endpoint, path_params)
         settings = self._rt.settings
         request_headers = await self._headers(headers)
         if settings.logging.payloads and json is not None:
@@ -226,28 +253,29 @@ class BackendClient:
         except ValueError:
             return response.text
 
-    async def get(self, path: str = "", **kwargs: Any) -> Any:
-        return await self.request("GET", path, **kwargs)
+    async def get(self, endpoint: str, **kwargs: Any) -> Any:
+        return await self.request("GET", endpoint, **kwargs)
 
-    async def post(self, path: str = "", **kwargs: Any) -> Any:
-        return await self.request("POST", path, **kwargs)
+    async def post(self, endpoint: str, **kwargs: Any) -> Any:
+        return await self.request("POST", endpoint, **kwargs)
 
-    async def put(self, path: str = "", **kwargs: Any) -> Any:
-        return await self.request("PUT", path, **kwargs)
+    async def put(self, endpoint: str, **kwargs: Any) -> Any:
+        return await self.request("PUT", endpoint, **kwargs)
 
-    async def patch(self, path: str = "", **kwargs: Any) -> Any:
-        return await self.request("PATCH", path, **kwargs)
+    async def patch(self, endpoint: str, **kwargs: Any) -> Any:
+        return await self.request("PATCH", endpoint, **kwargs)
 
-    async def delete(self, path: str = "", **kwargs: Any) -> Any:
-        return await self.request("DELETE", path, **kwargs)
+    async def delete(self, endpoint: str, **kwargs: Any) -> Any:
+        return await self.request("DELETE", endpoint, **kwargs)
 
     # --- server-sent events --------------------------------------------------------------------
 
     async def stream(
         self,
         method: str,
-        path: str = "",
+        endpoint: str,
         *,
+        path_params: Mapping[str, Any] | None = None,
         decoder: sse.Decoder | None = None,
         ctx: Context | None = None,
         passthrough: bool = False,
@@ -265,7 +293,7 @@ class BackendClient:
         returns. `decoder` says how events are read (default sse.text()).
         """
         decoder = decoder or sse.text()
-        url = self.url(path)
+        url = self.endpoint_url(endpoint, path_params)
         cfg = self.cfg
         request_headers = await self._headers(headers)
         timeout = httpx2.Timeout(cfg.timeout_seconds, read=cfg.stream_idle_timeout_seconds)

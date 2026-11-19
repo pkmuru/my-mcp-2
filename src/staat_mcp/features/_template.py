@@ -5,13 +5,14 @@ they do for the user; how they are served (which backend, gateway or proxy) is n
 business and only misleads it.
 
 Checklist:
-  1. Rename "things" (server name, backend name, URL paths, model) to your domain.
+  1. Rename "things" (server name, backend name, endpoint names, model) to your domain.
   2. A response model written for the agent: clear field names, descriptions, units, enums.
   3. A docstring that says what the tool returns and WHEN to use it (the LLM reads it to choose).
   4. Field(description=...) on every argument; constraints (pattern, ge/le, Literal) where they help.
   5. readOnlyHint for tools that only read; leave it out for tools that change data.
   6. Register it: `<domain>.mcp` in FEATURES (features/__init__.py), and in config.yaml
-     `<domain>: true` under features: plus the backend under backends:.
+     `<domain>: true` under features: plus the backend under backends:, with the paths of the
+     endpoints the tools name under its endpoints: (thing: /things/{thing_id}).
   7. tests/test_<domain>.py (copy tests/test_orders.py) and the endpoints in dev/mock_backend.py.
 """
 
@@ -36,11 +37,12 @@ class Thing(BaseModel):
 @mcp.tool(annotations={"readOnlyHint": True})
 async def get(thing_id: Annotated[str, Field(description="...")]) -> Thing:
     """Get one thing by id. Use when ..."""
-    return Thing.model_validate(await backend("things").get(f"/things/{thing_id}"))
+    # backends.things.endpoints.thing in config.yaml, e.g. /things/{thing_id}
+    return Thing.model_validate(await backend("things").get("thing", path_params={"thing_id": thing_id}))
 
 
 # Streaming (SSE) backend: take `ctx: Context` and use .stream(); see assistant.py.
 #
 #   async def ask(question: str, ctx: Context) -> Answer:
-#       result = await backend("things").stream("POST", "/ask", json={...}, decoder=sse.text(), ctx=ctx)
+#       result = await backend("things").stream("POST", "ask", json={...}, decoder=sse.text(), ctx=ctx)
 #       return Answer(text=result.text)

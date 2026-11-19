@@ -3,18 +3,25 @@
     uv run dev/mock_backend.py                 # http://localhost:9000
     uv run dev/mock_backend.py --require-auth  # 401 without a bearer token (to test obo/app/passthrough)
 
-Endpoints (the shapes features/orders.py and features/assistant.py expect):
+Endpoints (the shapes the features/ modules expect):
     GET  /                  health
     GET  /orders            ?customer=&status=&top=  (backend field names: id, state, customerName, ...)
     GET  /orders/{id}       one order, or 404 problem+json
     POST /chat              {"question": "..."} -> typed SSE (start, status, streaming..., followup, end)
+    POST /api/contact-lookup/search     {"text", "attributes", "top", "skip"} -> {total, top, skip, items}
+    POST /api/insight-documents-lookup  {"clientId", "format"} -> {format, content}, or 404 problem+json
     ANY  /echo/{path}       what arrived: method, headers (Authorization decoded), body
+
+The /api endpoints stand in for the STAAT Assist Lookup Service (app-lookup-api). Try
+`contacts_search last_name=gavinski` (two clients to choose from), then `insights_get` with one of
+their client ids; 600112233 has no insight document.
 """
 
 import argparse
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from typing import Any
 
 import uvicorn
 from starlette.applications import Starlette
@@ -55,13 +62,17 @@ REQUIRE_AUTH = False
 DELAY = 1.0  # multiplies the pauses in /chat; tests set 0
 
 
+def _problem(status: int, title: str, detail: str) -> Response:
+    return JSONResponse(
+        {"title": title, "status": status, "detail": detail},
+        status_code=status,
+        media_type="application/problem+json",
+    )
+
+
 def _unauthorized(request: Request) -> Response | None:
     if REQUIRE_AUTH and not request.headers.get("authorization", "").lower().startswith("bearer "):
-        return JSONResponse(
-            {"title": "Unauthorized", "detail": "A bearer token is required."},
-            status_code=401,
-            media_type="application/problem+json",
-        )
+        return _problem(401, "Unauthorized", "A bearer token is required.")
     return None
 
 
@@ -90,11 +101,7 @@ async def get_order(request: Request) -> Response:
     for order in ORDERS:
         if order["id"] == order_id:
             return JSONResponse(order)
-    return JSONResponse(
-        {"title": "Not Found", "detail": f"Order {order_id} does not exist."},
-        status_code=404,
-        media_type="application/problem+json",
-    )
+    return _problem(404, "Not Found", f"Order {order_id} does not exist.")
 
 
 def _event(payload: dict) -> str:
@@ -122,6 +129,150 @@ async def chat(request: Request) -> Response:
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
+# --- lookup service: contact search and insight documents, in its JSON (camelCase) -------------------
+
+SPLIT_ACCESS = True  # False: the caller has no split, contact search answers 403 (tests switch it)
+GPN: str | None = "12345678"  # the GPN claim of the caller's token; None: insight documents answer 400
+
+CONTACTS: list[dict[str, Any]] = [
+    {
+        "clientId": "512937600",
+        "prefix": "MR",
+        "firstName": "JAMES",
+        "middleName": "R",
+        "lastName": "GAVINSKI",
+        "status": "A",
+        "dateOfBirth": "04/17/1978",
+        "employer": "Gavinski Logistics LLC",
+        "addresses": [
+            {
+                "line": "1200 Park Road",
+                "city": "Charlotte",
+                "state": "NC",
+                "zip": "28209",
+                "countryCode": "US",
+            }
+        ],
+        "phones": [{"countryCode": "1", "areaCode": "980", "number": "639-7810", "label": "MOBILE"}],
+        "accounts": [{"split": "Q5AM", "accountNumber": "9361832300", "status": "A"}],
+    },
+    {
+        "clientId": "512937611",
+        "firstName": "JAMIE",
+        "lastName": "GAVINSKI",
+        "status": "A",
+        "dateOfBirth": "09/02/1981",
+        "addresses": [
+            {
+                "line": "88 Lake Shore Drive",
+                "city": "Chicago",
+                "state": "IL",
+                "zip": "60611",
+                "countryCode": "US",
+            }
+        ],
+        "phones": [
+            {"countryCode": "1", "areaCode": "312", "number": "555-0142", "extension": "12", "label": "WORK"}
+        ],
+        "accounts": [{"split": "Q5AN", "accountNumber": "9361832411", "status": "A"}],
+    },
+    {
+        "clientId": "600112233",  # no insight document
+        "firstName": "ANNA",
+        "lastName": "MUSTER",
+        "status": "A",
+        "dateOfBirth": "12/01/1965",
+        "addresses": [{"line": "Bahnhofstrasse 1", "city": "Zurich", "zip": "8001", "countryCode": "CH"}],
+        "phones": [],
+        "accounts": [{"split": "Q5AM", "accountNumber": "9361800001", "status": "A"}],
+    },
+]
+
+# Markdown; the mock returns it for every format.
+INSIGHTS = {
+    "512937600": """# Retention pack: James R. Gavinski
+
+Household relationship since 2009, two accounts.
+
+## Highlights
+
+- Total assets up 6% year to date
+- Large cash position: 14% of assets
+- Annual review due in December
+
+## Assets
+
+| Asset class | Value (USD) | Share |
+| --- | --- | --- |
+| Equities | 1,250,000 | 55% |
+| Fixed income | 700,000 | 31% |
+| Cash | 320,000 | 14% |
+""",
+    "512937611": """# Retention pack: Jamie Gavinski
+
+New relationship since 2024, one account.
+
+## Highlights
+
+- Recurring monthly deposits since March
+- No fixed income allocation yet
+
+## Assets
+
+| Asset class | Value (USD) | Share |
+| --- | --- | --- |
+| Equities | 410,000 | 82% |
+| Cash | 90,000 | 18% |
+""",
+}
+
+
+def _matches(value: str | None, wanted: str) -> bool:
+    """Case-insensitive; a trailing * matches by prefix."""
+    have, wanted = (value or "").upper(), wanted.upper()
+    return have.startswith(wanted[:-1]) if wanted.endswith("*") else have == wanted
+
+
+def _contact_matches(contact: dict[str, Any], text: str, attributes: dict[str, str]) -> bool:
+    words = f"{contact['clientId']} {contact['firstName']} {contact['lastName']}".split()
+    if not all(any(_matches(word, term) for word in words) for term in text.split()):
+        return False
+    for name, wanted in attributes.items():
+        if name in ("phone", "areaCode"):
+            values = [phone.get("number" if name == "phone" else "areaCode") for phone in contact["phones"]]
+        else:
+            values = [contact.get(name)]
+        if not any(_matches(value, wanted) for value in values):
+            return False
+    return True
+
+
+async def search_contacts(request: Request) -> Response:
+    if denied := _unauthorized(request):
+        return denied
+    if not SPLIT_ACCESS:
+        return _problem(403, "No split access", "The signed-in user is not provisioned for any split.")
+    body = await request.json()
+    text, attributes = body.get("text") or "", body.get("attributes") or {}
+    rows = [contact for contact in CONTACTS if _contact_matches(contact, text, attributes)]
+    top, skip = int(body.get("top", 20)), int(body.get("skip", 0))
+    return JSONResponse({"total": len(rows), "top": top, "skip": skip, "items": rows[skip : skip + top]})
+
+
+async def insight_document(request: Request) -> Response:
+    if denied := _unauthorized(request):
+        return denied
+    if GPN is None:
+        return _problem(400, "Validation failed", "The caller's token has no gpn claim.")
+    body = await request.json()
+    document = INSIGHTS.get(body["clientId"])
+    if document is None:
+        return _problem(
+            404, "Relationship not found", "STAAT insights holds no relationship for this client."
+        )
+    return JSONResponse({"format": body["format"], "content": document})
+
+
 async def echo(request: Request) -> Response:
     authorization = request.headers.get("authorization", "")
     token = (
@@ -145,6 +296,8 @@ app = Starlette(
         Route("/orders", list_orders),
         Route("/orders/{order_id}", get_order),
         Route("/chat", chat, methods=["POST"]),
+        Route("/api/contact-lookup/search", search_contacts, methods=["POST"]),
+        Route("/api/insight-documents-lookup", insight_document, methods=["POST"]),
         Route("/echo/{path:path}", echo, methods=["GET", "POST", "PUT", "PATCH", "DELETE"]),
     ]
 )

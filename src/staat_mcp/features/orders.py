@@ -5,6 +5,8 @@ Tools (agent-facing names): orders_get, orders_search.
 Shows the patterns most tools need:
   - an agent-facing response model whose names and descriptions explain the data, mapped from the
     backend's own field names with validation_alias (the backend's JSON is not the agent's contract),
+  - endpoints named, not spelled out: the paths are backends.orders.endpoints in config.yaml, and
+    the order id is a path parameter filled into /orders/{order_id},
   - query parameters, optional filters, and a bounded result size,
   - a backend 404 turned into an answer the agent can act on.
 """
@@ -63,7 +65,7 @@ async def get(
     Use when the user names a specific order. To find an order id, use orders_search first.
     """
     try:
-        data = await backend("orders").get(f"/orders/{order_id}")
+        data = await backend("orders").get("order", path_params={"order_id": order_id})
     except BackendError as exc:
         if exc.status == 404:
             raise ToolError(f"There is no order {order_id}. Use orders_search to find the right id.") from exc
@@ -79,7 +81,7 @@ async def search(
 ) -> OrderSearch:
     """Search orders by customer and/or status. Returns summaries; use orders_get for the lines."""
     params = {"customer": customer, "status": status, "top": limit + 1}
-    rows = await backend("orders").get("/orders", params={k: v for k, v in params.items() if v is not None})
+    rows = await backend("orders").get("search", params={k: v for k, v in params.items() if v is not None})
     return OrderSearch(
         orders=[OrderSummary.model_validate(row) for row in rows[:limit]],
         truncated=len(rows) > limit,

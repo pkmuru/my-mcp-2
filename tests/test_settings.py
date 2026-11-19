@@ -22,6 +22,9 @@ backends:
     auth: obo
     scopes: [api://orders/.default]
     timeout_seconds: 10
+    endpoints:
+      order: /orders/{order_id}
+      search: /orders
 """
 
 
@@ -38,6 +41,7 @@ def test_layers_deep_merge_local_and_env(tmp_path: Path, monkeypatch: pytest.Mon
     )
     monkeypatch.setenv("STAAT_MCP__BACKENDS__ORDERS__BASE_URL", "https://orders.override")
     monkeypatch.setenv("STAAT_MCP__AUTH__REQUIRED_SCOPES", "read,write")
+    monkeypatch.setenv("STAAT_MCP__BACKENDS__ORDERS__ENDPOINTS__ORDER", "/v2/orders/{order_id}")
 
     settings = load_settings(main)
 
@@ -45,6 +49,8 @@ def test_layers_deep_merge_local_and_env(tmp_path: Path, monkeypatch: pytest.Mon
     assert orders.base_url == "https://orders.override"  # env wins
     assert orders.timeout_seconds == 5  # local overlay wins over the main file
     assert orders.scopes == ["api://orders/.default"]  # untouched keys survive the merge
+    # One endpoint moved by the environment; the others stay as configured.
+    assert orders.endpoints == {"order": "/v2/orders/{order_id}", "search": "/orders"}
     assert settings.auth.client_secret.get_secret_value() == "s3cret"
     assert settings.auth.tenant_id == "base-tenant"
     assert settings.auth.required_scopes == ["read", "write"]
@@ -111,7 +117,7 @@ def test_user_scopes() -> None:
 def test_shipped_config_is_valid() -> None:
     root = Path(__file__).resolve().parents[1]
     settings = load_settings(root / "config.yaml")
-    assert {"orders", "assistant"} <= set(settings.backends)
+    assert {"orders", "assistant", "contacts", "insights"} <= set(settings.backends)
     # Read without the developer's config.local.yaml: diagnostics must be off in the committed file.
     shipped = yaml.safe_load((root / "config.yaml").read_text())
     assert shipped["features"]["diagnostics"] is False

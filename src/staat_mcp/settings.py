@@ -133,6 +133,10 @@ class BackendSettings(_Model):
     timeout_seconds: float = Field(default=30.0, gt=0)
     stream_idle_timeout_seconds: float = Field(default=120.0, gt=0)
     stream_total_timeout_seconds: float = Field(default=300.0, gt=0)
+    # The paths tools call, by name, relative to base_url. A tool names the endpoint, never the path,
+    # so a backend that moves an endpoint is a config change. {name} is filled in by the tool, e.g.
+    # order: /orders/{order_id}.
+    endpoints: dict[str, str] = {}
     # Path GET by `staat-mcp check --probe` and diagnostics_check_backend; the base URL when empty.
     probe_path: str = ""
 
