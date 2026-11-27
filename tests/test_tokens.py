@@ -12,9 +12,12 @@ def make_jwt(**claims: object) -> str:
 def test_describe_shows_who_and_what_not_the_token() -> None:
     token = make_jwt(aud="api://mcp", scp="access_as_user", upn="jane@example.com")
     text = tokens.describe(token)
-    assert "aud=api://mcp" in text and "scp=access_as_user" in text and "upn=jane@example.com" in text
+    assert "aud=api://mcp" in text
+    assert "scp=access_as_user" in text
+    assert "upn=jane@example.com" in text
     assert "exp_in=59m" in text or "exp_in=60m" in text
-    assert token not in text and text.startswith(f"…{token[-6:]}")
+    assert token not in text
+    assert text.startswith(f"…{token[-6:]}")
 
 
 def test_describe_opaque_and_expired() -> None:
@@ -25,7 +28,8 @@ def test_describe_opaque_and_expired() -> None:
 def test_mask_header() -> None:
     token = make_jwt(aud="x")
     masked = tokens.mask_header("Authorization", f"Bearer {token}")
-    assert masked.startswith("Bearer …") and token not in masked
+    assert masked.startswith("Bearer …")
+    assert token not in masked
     assert tokens.mask_header("X-Api-Key", "supersecretvalue") == "***alue"
     assert tokens.mask_header("Accept", "application/json") == "application/json"
     assert tokens.mask_header("Authorization", f"Bearer {token}", show_tokens=True) == f"Bearer {token}"
@@ -33,4 +37,6 @@ def test_mask_header() -> None:
 
 def test_summary_picks_key_claims() -> None:
     summary = tokens.summary(make_jwt(aud="a", tid="t", oid="o", other="x"))
-    assert summary["aud"] == "a" and summary["tid"] == "t" and "other" not in summary
+    assert summary["aud"] == "a"
+    assert summary["tid"] == "t"
+    assert "other" not in summary

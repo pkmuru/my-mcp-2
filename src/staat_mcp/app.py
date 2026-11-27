@@ -1,8 +1,8 @@
-"""Assembling the server: auth, middleware, features, health route, HTTP app."""
+"""Assembling the server: auth, middleware, features, catalog, health route, HTTP app."""
 
 import warnings
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx2
 import structlog
@@ -14,6 +14,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from . import __version__
+from .catalog.snapshot import Catalog
+from .catalog.test_route import catalog_test
+from .catalog.tool import CatalogProvider
 from .core.auth import TokenBroker, build_auth_provider
 from .core.middleware import RequestContextMiddleware
 from .core.runtime import Runtime, set_runtime
@@ -34,25 +37,27 @@ def build_server(
     transport: httpx2.AsyncBaseTransport | None = None,
     announce: bool = False,
 ) -> FastMCP:
-    """The FastMCP server with every enabled feature mounted.
+    """The FastMCP server with every enabled feature mounted, and the catalog's tools when it is on.
 
     transport: stands in for all backends (tests pass an httpx2.MockTransport).
     announce:  log the configuration and the tool list when the server starts.
     """
     rt = Runtime(settings=settings, tokens=TokenBroker(settings), transport=transport)
+    catalog = rt.catalog = Catalog(rt) if settings.catalog.enabled else None
     set_runtime(rt)
     if settings.tls.verify is False:
         # MSAL uses requests/urllib3, which would warn on every token request. Said once, at startup.
         warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 
     @asynccontextmanager
-    async def lifespan(server: FastMCP) -> AsyncIterator[dict]:
-        if announce:
-            await _announce(server, settings)
-        try:
+    async def lifespan(server: FastMCP) -> AsyncGenerator[dict]:
+        async with AsyncExitStack() as stack:
+            stack.push_async_callback(rt.aclose)
+            if catalog is not None:
+                await stack.enter_async_context(catalog.running())
+            if announce:
+                await _announce(server, settings)
             yield {}
-        finally:
-            await rt.aclose()
 
     mcp = FastMCP(
         settings.server.name,
@@ -67,10 +72,16 @@ def build_server(
     mcp.add_middleware(RequestContextMiddleware(settings))
     features = mount_features(mcp, settings)
     mcp.instructions = describe(settings.server.instructions, features)
+    if catalog is not None:
+        mcp.add_provider(CatalogProvider(catalog, mcp))  # after the features: their tools win a clash
+        mcp.custom_route("/catalog/test", methods=["POST"])(catalog_test)
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(_: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "name": settings.server.name, "version": __version__})
+        status = {"status": "ok", "name": settings.server.name, "version": __version__}
+        if catalog is not None:
+            status["catalog"] = catalog.status()
+        return JSONResponse(status)
 
     return mcp
 

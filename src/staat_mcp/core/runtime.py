@@ -1,16 +1,20 @@
-"""Process-wide objects the tools need: settings, the HTTP client and the token broker.
+"""Process-wide objects the tools need: settings, the HTTP client, the token broker and the catalog.
 
 build_server() creates the Runtime; tools reach it through backend("name") without plumbing.
 The HTTP client is opened lazily and closed by the server lifespan.
 """
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import httpx2
 
 from ..settings import Settings
 from .auth import TokenBroker
 from .http import create_http_client
+
+if TYPE_CHECKING:
+    from ..catalog.snapshot import Catalog
 
 
 @dataclass
@@ -19,6 +23,8 @@ class Runtime:
     tokens: TokenBroker
     # Tests pass an httpx2.MockTransport here to stand in for every backend.
     transport: httpx2.AsyncBaseTransport | None = None
+    # The published tool catalog; None when catalog.enabled is false.
+    catalog: "Catalog | None" = None
     _http: httpx2.AsyncClient | None = field(default=None, repr=False)
 
     @property

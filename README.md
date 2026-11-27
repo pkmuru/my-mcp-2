@@ -104,11 +104,13 @@ Everything is YAML; there is no `.env`. Sources are deep-merged, highest priorit
 | Section | Keys |
 |---|---|
 | `server` | `name`, `instructions` (optional intro for the agent; each feature adds its own line), `host`, `port`, `path`, `public_url`, `stateless`, `cors_origins` |
-| `auth` | `enabled`, `tenant_id`, `client_id`, `client_secret`, `required_scopes`, `accept_v1_tokens`, `identifier_uri`, `public_client_id`, `authority_host` |
+| `auth` | `enabled`, `tenant_id`, `client_id`, `client_secret`, `required_scopes`, `accept_v1_tokens`, `identifier_uri`, `public_client_id`, `authority_host`, `gpn_claim` (default `user_gpn`, the token claim with the user's GPN) |
 | `tls` | `verify`: `false` (accept any certificate), `true`, or a CA bundle path |
 | `logging` | `level`, `format` (`console`/`json`), `payloads`, `http_trace`, `show_tokens`, `max_body_chars`, `levels` |
 | `features` | `<name>: true` or `false`; a feature that is not listed is off |
 | `backends` | `<name>: {base_url, auth, scopes, endpoints, headers, timeout_seconds, stream_idle_timeout_seconds, stream_total_timeout_seconds, api_key, api_key_header, probe_path}` |
+| `catalog` | `enabled` (default `false`), `base_url` (agent-workspace-api), `scopes` (this server's app token for it), `refresh_seconds` (default 10), `admin_users` (GPNs, as quoted strings, who may run `POST /catalog/test`). See [Catalog tools](#catalog-tools-tools-as-data) |
+| `secrets` | `<name>: <value>`: the API keys catalog backends name with `api_key_ref`. `config.local.yaml` or `STAAT_MCP__SECRETS__<NAME>` |
 
 Backend `endpoints` are the paths the tools call, by name, relative to `base_url`. A tool names
 the endpoint (`backend("contacts").post("search", ...)`), never the path, so when a backend moves an
@@ -188,6 +190,10 @@ While both are the Lookup Service, both entries carry its host and `api://<looku
 
 ## Add a tool
 
+A tool that is one backend call (REST or SSE) with no logic of its own can be **data**: publish it
+in the catalog of agent-workspace-api, no code and no redeploy. See
+[Catalog tools](#catalog-tools-tools-as-data). Everything else is a Python function, as below.
+
 Tools are grouped by business domain: one module per domain in `src/staat_mcp/features/`
 (`orders.py`, `assistant.py`), each with its own FastMCP server called `mcp`. The agent sees a tool
 as `<domain>_<function name>`. Name tools after what they do for the user, not how they are
@@ -242,6 +248,63 @@ backends:
   are logged under the reference. `orders.py` shows how to turn a 404 into a helpful answer.
 - **Tests** go in `tests/test_<domain>.py` (copy `tests/test_orders.py`). An in-memory MCP client
   calls the tool against `dev/mock_backend.py`, so the mock backend needs the endpoint too.
+
+### Catalog tools (tools as data)
+
+With `catalog.enabled: true` the server fetches `GET <catalog.base_url>/api/catalog/published`
+every `refresh_seconds` (with `If-None-Match`, so an unchanged catalog costs a 304) and offers its
+enabled tools as `<group>_<name>` next to the Python tools. Agents see a published change on their
+next `tools/list`, without a restart. One record is one tool is one backend call;
+`tests/data/catalog.example.json` is a full example and the contract with agent-workspace-api
+(`tests/data/catalog.api.example.json` is a copy of the API's own example, which must load too):
+
+```json
+{
+  "name": "get", "group": "products", "description": "Get one product ...",
+  "annotations": {"readOnlyHint": true},
+  "input_schema": {"type": "object", "properties": {"sku": {"type": "string"}}, "required": ["sku"]},
+  "backend": "products", "method": "GET", "path": "/api/products/{sku}", "mode": "rest",
+  "query": {"currency": "${args.currency}"},
+  "select": "{sku: sku, name: title, price: price.amount}",
+  "errors": [{"status": 404, "message": "There is no product ${args.sku}."}]
+}
+```
+
+| Field | What it does |
+|---|---|
+| `path` | `{name}` is filled from the argument of that name, percent-encoded into one segment |
+| `query`, `body`, `headers` | Templates. `"${args.x}"` as the whole value is the argument with its type; inside a longer string it is interpolated as text. Values that end up null or empty are dropped. `query: null` and `headers: null` are the same as `{}` |
+| `mode: sse`, `sse` | `decoder`: `typed` (default), `text` (with optional `text_field`) or `array`; `progress`: `none`, `text` (decoded pieces) or `raw` (the backend's events unchanged). `text`/`typed` return `{answer, followups}`, `array` the list of `{event, data}` |
+| `select` | Optional JMESPath applied to the answer; without it the backend's JSON is returned as is |
+| `errors` | `{status, contains?, message}`: a matching backend error becomes `message` (a template) for the agent |
+
+- **Backends** can be catalog records too: the fields of `backends:` plus `name` and `enabled`,
+  with `api_key_ref` (a name under `secrets:`) instead of `api_key`. `backend("x")` looks in the
+  catalog first, then in `backends:`.
+- **A Python tool keeps its name.** A catalog tool with the same name is skipped and logged.
+- **If the API is down**, at startup or later, the server keeps the last catalog it got and
+  retries. A record that does not validate is logged and skipped. `GET /health` shows
+  `catalog: {state, version, tools, checked_at}`.
+- **Try a draft** with `POST /catalog/test` and `{"tool": {...}, "arguments": {...}}`. It runs the
+  draft once, as the caller (real OBO), against a published or configured backend, and answers
+  `{ok, result, error, trace: {method, url, request_headers, request_body, status, response_body |
+  sse_events, duration_ms}, request_id}`. Authorization and API-key headers are redacted. With auth on,
+  it needs a valid bearer token for this server (401 otherwise) whose GPN is in
+  `catalog.admin_users` (403 otherwise, with `reason` `no_gpn_claim` or `not_admin_user`). A draft
+  can call any path of a backend, and a backend with `auth: app` or `api_key` is called with this
+  server's own credentials, so only the people who publish tools belong on the list.
+  - Keep `catalog.admin_users` in step with `catalog.admin_users` of agent-workspace-api.
+  - The GPN is read from the claim `auth.gpn_claim` (default `user_gpn`), which must be configured
+    as an optional claim on **this server's** app registration, so it is in the user's token for
+    `api://<client_id>/access_as_user`. GPNs are compared as exact strings, so quote them in YAML
+    (`['012323']`): an unquoted number stops startup.
+  - Browsers on a `server.cors_origins` origin may call it (preflight with `Authorization` and
+    `Content-Type`).
+- **Locally**, `dev/mock_backend.py` serves the example catalog (and re-reads the file on every
+  request, so edits show up). Set `catalog: {enabled: true, base_url: http://localhost:9000}` and
+  `secrets: {briefings_api_key: dev-key}` in `config.local.yaml`, then
+  `uv run fastmcp call http://localhost:8000/mcp products_get sku=A-100` or
+  `market_briefing topic="Swiss equities"`.
 
 ## Add a backend
 
@@ -392,16 +455,21 @@ src/staat_mcp/
   cli.py                       staat-mcp serve | check [--probe] | token
   settings.py                  typed settings, YAML layering, problems()
   logs.py                      structlog setup (console/json), shared by all libraries
-  app.py                       build_server(): auth, middleware, features, /health; create_app() for uvicorn
+  app.py                       build_server(): auth, middleware, features, catalog, /health; create_app()
   asgi.py                      `app` for deployments
   core/
     auth.py                    EntraJWTVerifier (inbound), TokenBroker (MSAL OBO/app), current_user()
     backend.py                 backend("name"): request/get/post/.../stream, auth headers, error mapping
-    sse.py                     SSE decoders: text(), typed()
+    sse.py                     SSE decoders: text(), typed(), array()
     http.py                    shared httpx2 client, TLS verify, http_trace hooks
     middleware.py              request_id/tool/user context + timing for every tool call
     errors.py, tokens.py       BackendError + problem details; JWT display/masking
     runtime.py                 process-wide settings, HTTP client and token broker
+  catalog/                     tools as data, from agent-workspace-api (off unless catalog.enabled)
+    specs.py                   BackendSpec, ToolSpec, the ${args.x} templates
+    snapshot.py                Catalog: background refresh with ETag, keeps the last good snapshot
+    tool.py                    CatalogProvider, DeclarativeTool
+    test_route.py              POST /catalog/test (catalog.admin_users only)
   features/                    one module per business domain, tools named <domain>_<function>
     __init__.py                FEATURES list, mounting, the server instructions the agent reads
     orders.py                  orders_get, orders_search (REST reference)
@@ -410,19 +478,23 @@ src/staat_mcp/
     insights.py                insights_get (backend insights)
     diagnostics.py             diagnostics_whoami, diagnostics_check_backend
     _template.py               copy-me for a new domain
-dev/mock_backend.py            stand-in backends (REST, typed SSE, lookup service, /echo) for local runs and tests
+dev/mock_backend.py            stand-in backends (REST, typed SSE, lookup service, /echo, the catalog and its
+                               backends) for local runs and tests
 tests/                         pytest; no network, no Entra ID
   test_<feature>.py            one file per feature (test_orders.py is the one to copy)
   test_server.py               tool names and instructions the agent sees
+  test_catalog*.py             catalog records, templates, refresh, catalog tools, /catalog/test
   test_backend.py, test_*.py   core: backend calls, SSE, auth, settings, logging
+  data/catalog.example.json    the published catalog as agent-workspace-api serves it (the contract)
+  data/catalog.api.example.json  a copy of agent-workspace-api's own example
 ```
 
 ## Development
 
 ```bash
-uv run pytest                                   # tests
+uv run pytest                                   # tests (strict: unknown markers/settings fail)
 uv run ruff check && uv run ruff format         # lint + format
-uv run pyright                                  # types
+uv run ty check                                 # types (a warning fails too)
 uv run staat-mcp serve --reload                 # restarts on .py and .yaml changes
 ```
 

@@ -1,0 +1,90 @@
+{
+  "version": "example",
+  "backends": [
+    {
+      "name": "assistant",
+      "base_url": "https://assistant.example.com",
+      "auth": "obo",
+      "scopes": ["api://assistant/access_as_user"],
+      "api_key_ref": "",
+      "api_key_header": "X-Api-Key",
+      "headers": {},
+      "timeout_seconds": 30.0,
+      "stream_idle_timeout_seconds": 60.0,
+      "stream_total_timeout_seconds": 600.0,
+      "endpoints": {},
+      "probe_path": "/health",
+      "enabled": true
+    },
+    {
+      "name": "orders",
+      "base_url": "https://orders.example.com/api",
+      "auth": "app",
+      "scopes": ["api://orders/.default"],
+      "api_key_ref": "",
+      "api_key_header": "X-Api-Key",
+      "headers": {"Accept": "application/json"},
+      "timeout_seconds": 10.0,
+      "stream_idle_timeout_seconds": 120.0,
+      "stream_total_timeout_seconds": 300.0,
+      "endpoints": {"order": "/orders/{order_id}"},
+      "probe_path": "",
+      "enabled": true
+    }
+  ],
+  "tools": [
+    {
+      "name": "ask",
+      "group": "assistant",
+      "description": "Ask the assistant a question; the answer streams back as text.",
+      "annotations": {"readOnlyHint": true, "openWorldHint": false},
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "question": {"type": "string", "description": "The question, in plain words."},
+          "language": {"type": "string", "enum": ["en", "de"]}
+        },
+        "required": ["question"]
+      },
+      "backend": "assistant",
+      "method": "POST",
+      "path": "/ask",
+      "mode": "sse",
+      "sse": {"decoder": "text", "text_field": "delta", "progress": "text"},
+      "query": null,
+      "body": {"question": "${args.question}", "options": {"language": "${args.language}"}},
+      "headers": {"Accept": "text/event-stream"},
+      "select": null,
+      "errors": [{"status": 429, "contains": null, "message": "The assistant is busy; try again in a minute."}]
+    },
+    {
+      "name": "get",
+      "group": "orders",
+      "description": "Get one order by its id: status, amount and the customer.",
+      "annotations": {"readOnlyHint": true},
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {"type": "string", "description": "The order id, e.g. A-1001."},
+          "include_lines": {"type": "boolean", "default": false}
+        },
+        "required": ["order_id"]
+      },
+      "backend": "orders",
+      "method": "GET",
+      "path": "/orders/{order_id}",
+      "mode": "rest",
+      "sse": null,
+      "query": {"lines": "${args.include_lines}"},
+      "body": null,
+      "headers": null,
+      "select": "{id: id, status: status, amount: total.amount, customer: customer.name}",
+      "errors": [
+        {"status": 404, "contains": null, "message": "There is no order with this id."},
+        {"status": 400, "contains": "invalid id", "message": "Order ids look like A-1001."}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "version": "r42-2026-11-27T09:14:05Z",
+  "backends": [
+    {
+      "name": "products",
+      "enabled": true,
+      "base_url": "http://localhost:9000",
+      "auth": "none",
+      "scopes": [],
+      "headers": {"X-Client": "staat-mcp"},
+      "timeout_seconds": 15,
+      "probe_path": "/"
+    },
+    {
+      "name": "briefings",
+      "enabled": true,
+      "base_url": "http://localhost:9000",
+      "auth": "api_key",
+      "api_key_ref": "briefings_api_key",
+      "api_key_header": "X-Api-Key",
+      "timeout_seconds": 30,
+      "stream_idle_timeout_seconds": 60,
+      "stream_total_timeout_seconds": 180
+    }
+  ],
+  "tools": [
+    {
+      "name": "get",
+      "group": "products",
+      "enabled": true,
+      "description": "Get one product: its name, price and how many units are in stock.\n\nUse when the user names an article number (SKU), e.g. A-100.",
+      "annotations": {"readOnlyHint": true},
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "sku": {"type": "string", "description": "Article number, e.g. A-100", "pattern": "^[A-Z]-[0-9]+$"},
+          "currency": {
+            "type": "string",
+            "enum": ["CHF", "EUR", "USD"],
+            "description": "Currency of the price; CHF when omitted"
+          }
+        },
+        "required": ["sku"]
+      },
+      "backend": "products",
+      "method": "GET",
+      "path": "/api/products/{sku}",
+      "mode": "rest",
+      "query": {"currency": "${args.currency}", "include": "price,stock"},
+      "headers": {"Accept-Language": "en"},
+      "select": "{sku: sku, name: title, price: price.amount, currency: price.currency, in_stock: stock.available}",
+      "errors": [
+        {"status": 404, "message": "There is no product ${args.sku}. Check the article number with the user."}
+      ]
+    },
+    {
+      "name": "briefing",
+      "group": "market",
+      "enabled": true,
+      "description": "Write a short market briefing on a topic, e.g. \"Swiss equities\" or \"EUR/CHF\".\n\nThe briefing streams while it is written; the full text is returned at the end.",
+      "annotations": {"readOnlyHint": true, "openWorldHint": true},
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "topic": {"type": "string", "minLength": 3, "description": "What the briefing is about"},
+          "length": {"type": "string", "enum": ["short", "long"], "description": "short (default) or long"}
+        },
+        "required": ["topic"]
+      },
+      "backend": "briefings",
+      "method": "POST",
+      "path": "/api/briefings/stream",
+      "mode": "sse",
+      "sse": {"decoder": "text", "text_field": "delta", "progress": "text"},
+      "body": {"topic": "${args.topic}", "length": "${args.length}", "language": "en"},
+      "errors": [
+        {"status": 429, "message": "Too many briefings are being written right now; try again in a minute."}
+      ]
+    }
+  ]
+}

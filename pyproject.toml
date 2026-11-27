@@ -11,6 +11,7 @@ dependencies = [
     "anyio>=4.16.0",
     "fastmcp>=4.2,<5",
     "httpx2>=2.16.2",
+    "jmespath>=1.0.1",
     "msal>=1.39.0",
     "pydantic-settings[yaml]>=2.16.3",
     "pyjwt>=2.15.1",
@@ -28,19 +29,21 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.5",
+    "ty>=0.0.111",
 ]
 
 [tool.uv]
 default-groups = ["dev"]
 
-[tool.pytest.ini_options]
+[tool.pytest]
+testpaths = ["tests"]
+# Unknown markers and settings are errors instead of being ignored silently.
+strict = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning:websockets.*"]
 
 [tool.ruff]
@@ -48,10 +51,32 @@ line-length = 110
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "RUF"]
+# What each code means: https://docs.astral.sh/ruff/rules/
+select = [
+    "F",     # Pyflakes: unused imports and variables, undefined names
+    "E",     # pycodestyle errors
+    "W",     # pycodestyle warnings
+    "I",     # import order (isort)
+    "N",     # naming conventions (pep8-naming)
+    "UP",    # the newer syntax of our Python version (pyupgrade)
+    "B",     # likely bugs (flake8-bugbear)
+    "C4",    # simpler comprehensions
+    "SIM",   # simpler code
+    "RUF",   # Ruff's own rules
+    "S",     # security (flake8-bandit)
+    "DTZ",   # dates and times without a time zone
+    "T20",   # print() left in the code: use logging
+    "ASYNC", # blocking calls inside `async def`
+    "PT",    # pytest style
+]
 ignore = ["RUF001", "RUF002", "RUF003"]  # "…" and "→" in messages and docs are intentional
 
-[tool.pyright]
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]  # tests use assert, and fake passwords and tokens
+
+[tool.ty.src]
 include = ["src", "tests", "dev"]
-pythonVersion = "3.13"
-typeCheckingMode = "standard"
+
+[tool.ty.terminal]
+# A warning (for example a deprecated call) fails the check too.
+error-on-warning = true

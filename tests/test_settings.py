@@ -1,6 +1,3 @@
-# pydantic turns the plain dicts passed to Settings(...) into the nested models.
-# pyright: reportArgumentType=false
-
 from pathlib import Path
 
 import pytest
@@ -123,3 +120,17 @@ def test_shipped_config_is_valid() -> None:
     assert shipped["features"]["diagnostics"] is False
     # The file release builds ship to Azure must load too: a typo there would stop the server there.
     assert set(load_settings(root / "config.azure.yaml").backends) == {"contacts", "insights"}
+
+
+def test_admin_users_must_be_quoted_gpns(tmp_path: Path) -> None:
+    """An unquoted GPN is a YAML number (012323 even reads as octal 5331): startup stops."""
+    main = write(tmp_path / "config.yaml", "catalog:\n  admin_users: ['12345678', 012323, 4711]\n")
+    with pytest.raises(ValidationError, match=r"GPNs must be quoted strings.*not text: 5331, 4711"):
+        load_settings(main)
+    main = write(tmp_path / "config.yaml", "catalog:\n  admin_users: ['12345678', '012323']\n")
+    assert load_settings(main).catalog.admin_users == ["12345678", "012323"]
+
+
+def test_admin_users_from_an_environment_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STAAT_MCP__CATALOG__ADMIN_USERS", "012323, 12345678")
+    assert Settings().catalog.admin_users == ["012323", "12345678"]

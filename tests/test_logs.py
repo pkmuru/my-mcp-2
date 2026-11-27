@@ -53,7 +53,9 @@ async def test_http_trace_logs_traffic_with_tokens_masked(
     await backend("svc").post("orders", json={"q": "x"})
 
     err = capsys.readouterr().err
-    assert "--> POST https://svc/orders" in err and '{"q":"x"}' in err
-    assert "<-- 200 POST https://svc/orders" in err and '{"id":1}' in err
+    assert "--> POST https://svc/orders" in err
+    assert '{"q":"x"}' in err
+    assert "<-- 200 POST https://svc/orders" in err
+    assert '{"id":1}' in err
     assert "aud=api://orders" in err  # who the token is for ...
     assert token not in err  # ... but not the token itself

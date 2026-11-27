@@ -1,6 +1,3 @@
-# pydantic turns the plain dicts passed to Settings(...) into the nested models.
-# pyright: reportArgumentType=false
-
 from typing import Any
 
 import pytest
@@ -28,7 +25,7 @@ class FakeMsal:
 def broker_with(result: dict[str, Any]) -> tuple[TokenBroker, FakeMsal]:
     broker = TokenBroker(Settings(auth=AUTH))
     fake = FakeMsal(result)
-    broker._app = fake  # type: ignore[assignment]
+    broker._app = fake  # ty: ignore[invalid-assignment]
     return broker, fake
 
 
@@ -51,7 +48,8 @@ async def test_rejection_explains_the_aadsts_code() -> None:
         await broker.on_behalf_of(["api://b/.default"], "user-token")
     message = str(caught.value)
     assert "Admin consent is missing" in message
-    assert "correlation_id=corr-1" in message and "Trace ID" not in message
+    assert "correlation_id=corr-1" in message
+    assert "Trace ID" not in message
     assert caught.value.codes == [65001]
 
 

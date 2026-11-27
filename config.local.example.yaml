@@ -19,3 +19,11 @@ logging:
 # backends:
 #   orders:
 #     api_key: change-me      # only for auth: api_key
+
+# The tool catalog, served by the mock backend (tests/data/catalog.example.json):
+# catalog:
+#   enabled: true
+#   base_url: http://localhost:9000
+#   admin_users: ['12345678']     # your GPN, quoted: who may run POST /catalog/test (auth on)
+# secrets:
+#   briefings_api_key: dev-key  # the example's briefings backend: api_key_ref briefings_api_key

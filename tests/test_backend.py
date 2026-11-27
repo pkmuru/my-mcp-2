@@ -91,7 +91,8 @@ async def test_401_tells_the_agent_little_and_the_log_where_to_look() -> None:
         await client.get("items")
     assert str(caught.value) == "The svc service refused access for this user (401)."
     error = next(entry for entry in logs if entry["event"] == "backend answered with an error")
-    assert error["url"] == "https://svc.example/api/items" and error["body"] == "nope"
+    assert error["url"] == "https://svc.example/api/items"
+    assert error["body"] == "nope"
     assert "check backends.svc.auth (app) and scopes ['api://svc/.default']" in error["hint"]
 
 
@@ -151,7 +152,9 @@ async def test_headers_request_id_fixed_and_api_key() -> None:
         await client.get("items", headers={"X-Extra": "1"})
     headers = seen[0].headers
     assert headers["x-request-id"] == "req-123"
-    assert headers["x-client"] == "mcp" and headers["x-extra"] == "1" and headers["api-key"] == "k3y"
+    assert headers["x-client"] == "mcp"
+    assert headers["x-extra"] == "1"
+    assert headers["api-key"] == "k3y"
     assert "authorization" not in headers
 
 

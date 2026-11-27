@@ -6,6 +6,8 @@
 A tool names an endpoint ("order"), not a path: the path is backends.<name>.endpoints.<endpoint> in
 config.yaml (order: /orders/{order_id}), so a backend that moves or renames an endpoint is a config
 change, not a code change. The HTTP method and the body stay in the tool, which builds the body.
+Catalog tools (staat_mcp.catalog) carry their own path instead, so a literal path that starts with
+"/" works too: backend("orders").get("/orders/{order_id}", path_params=...).
 
 Each call:
   - is authorized the way backends.<name>.auth says (OBO, app token, passthrough, API key, none),
@@ -20,6 +22,7 @@ are served. The message ends with a reference (the tool call's request id); the 
 id carry everything a developer needs: URL, status, body, root cause and a hint.
 """
 
+import json
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -60,11 +63,12 @@ class BackendClient:
         return f"{self.cfg.base_url}/{path.lstrip('/')}" if path else self.cfg.base_url
 
     def endpoint_url(self, endpoint: str, path_params: Mapping[str, Any] | None = None) -> str:
-        """The URL of backends.<name>.endpoints.<endpoint>, with its {parameters} filled in.
+        """The URL of backends.<name>.endpoints.<endpoint>, or of a literal path ("/orders/{id}"),
+        with its {parameters} filled in.
 
         Values are percent-encoded, so each stays one path segment ("a/b" cannot reach another path).
         """
-        path = self.cfg.endpoints.get(endpoint)
+        path = endpoint if endpoint.startswith("/") else self.cfg.endpoints.get(endpoint)
         if path is None:
             log.error(
                 f"endpoint is not configured: add it under backends.{self.name}.endpoints in config.yaml",
@@ -186,7 +190,7 @@ class BackendClient:
         json: Any = None,
         headers: dict[str, str] | None = None,
     ) -> Any:
-        """Call one of the backend's endpoints (see endpoint_url).
+        """Call one of the backend's endpoints, or a literal path (see endpoint_url).
 
         Returns the parsed JSON body (None when empty), or the text if it is not JSON.
         """
@@ -394,6 +398,9 @@ class BackendClient:
                     live.append(f"{sse.STATUS_PREFIX}{item.value}")
                 case "followup":
                     result.followups.append(item.value)
+                case "event":
+                    result.events.append(item.value)
+                    live.append(json.dumps(item.value, ensure_ascii=False))
         if passthrough:
             live = [sse.wire(event)]  # the event itself instead of what was decoded from it
 
@@ -407,14 +414,16 @@ class BackendClient:
 
 
 def backend(name: str) -> BackendClient:
-    """The backend named `name` under backends: in the configuration."""
+    """The backend named `name`: from the published catalog if it has one, else backends: in the
+    configuration, so a catalog backend replaces a configured one of the same name."""
     rt = runtime()
-    cfg = rt.settings.backends.get(name.lower())
+    published = rt.catalog.snapshot.backends if rt.catalog else {}
+    cfg = published.get(name.lower()) or rt.settings.backends.get(name.lower())
     if cfg is None:
         log.error(
-            "backend is not configured: add it under backends: in config.yaml",
+            "backend is not configured: add it under backends: in config.yaml or publish it in the catalog",
             backend=name,
-            configured=sorted(rt.settings.backends),
+            configured=sorted({*published, *rt.settings.backends}),
         )
         raise ToolError(with_reference(f"The {name} service is not configured on this server."))
     return BackendClient(name.lower(), cfg, rt)

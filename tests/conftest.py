@@ -28,11 +28,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _load_mock_backend() -> Any:
     spec = importlib.util.spec_from_file_location("mock_backend", ROOT / "dev" / "mock_backend.py")
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
+    assert spec
+    assert spec.loader
+    module: Any = importlib.util.module_from_spec(spec)
     sys.modules["mock_backend"] = module
     spec.loader.exec_module(module)
-    module.DELAY = 0  # pyright: ignore[reportAttributeAccessIssue]  # no pauses in the SSE stream
+    module.DELAY = 0  # no pauses in the SSE stream
     return module
 
 
@@ -104,5 +105,6 @@ def server() -> FastMCP:
 @pytest.fixture
 def fake_tokens(server: FastMCP) -> FakeTokens:
     rt = runtime()
-    rt.tokens = FakeTokens(rt.settings)
-    return rt.tokens  # type: ignore[return-value]
+    tokens = FakeTokens(rt.settings)
+    rt.tokens = tokens
+    return tokens

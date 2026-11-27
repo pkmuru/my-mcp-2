@@ -45,7 +45,8 @@ async def test_chat_passes_the_backend_events_through_unchanged(server: FastMCP)
     # Every progress message is one backend event in SSE format, exactly as dev/mock_backend.py sent it.
     events = []
     for _, message in updates:
-        assert message is not None and message.endswith("\n\n")
+        assert message is not None
+        assert message.endswith("\n\n")
         event_line, data_line = message.strip("\n").split("\n")
         assert event_line == "event: message"
         events.append(json.loads(data_line.removeprefix("data: ")))

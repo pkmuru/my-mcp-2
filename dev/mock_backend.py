@@ -12,6 +12,12 @@ Endpoints (the shapes the features/ modules expect):
     POST /api/insight-documents-lookup  {"clientId", "format"} -> {format, content}, or 404 problem+json
     ANY  /echo/{path}       what arrived: method, headers (Authorization decoded), body
 
+Used only by catalog tools (tests/data/catalog.example.json), and the catalog itself:
+    GET  /api/products/{sku}        ?currency=  one product, or 404 problem+json  (products_get)
+    POST /api/briefings/stream      {"topic", "length"} -> SSE: status, token {"delta"}..., done
+    GET  /api/catalog/published     the example catalog file with an ETag; 304 on If-None-Match.
+                                    Read on every request: edit the file and the server picks it up.
+
 The /api endpoints stand in for the STAAT Assist Lookup Service (app-lookup-api). Try
 `contacts_search last_name=gavinski` (two clients to choose from), then `insights_get` with one of
 their client ids; 600112233 has no insight document.
@@ -19,8 +25,10 @@ their client ids; 600112233 has no insight document.
 
 import argparse
 import asyncio
+import hashlib
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import uvicorn
@@ -31,7 +39,7 @@ from starlette.routing import Route
 
 from staat_mcp.core.tokens import summary
 
-ORDERS = [
+ORDERS: list[dict[str, Any]] = [
     {
         "id": "ORD-1001",
         "state": "shipped",
@@ -273,6 +281,73 @@ async def insight_document(request: Request) -> Response:
     return JSONResponse({"format": body["format"], "content": document})
 
 
+# --- catalog: two backends that only catalog tools call, and the published catalog ----------------
+
+CATALOG_FILE = Path(__file__).resolve().parents[1] / "tests" / "data" / "catalog.example.json"
+
+PRODUCTS: dict[str, dict[str, Any]] = {
+    "A-100": {"title": "Desk lamp", "price_chf": 45.0, "available": 120, "supplier": "Lux AG"},
+    "B-200": {"title": "Office chair", "price_chf": 400.0, "available": 0, "supplier": "Sitz GmbH"},
+}
+RATES = {"CHF": 1.0, "EUR": 1.07, "USD": 0.89}  # CHF per unit of the currency
+
+
+async def get_product(request: Request) -> Response:
+    if denied := _unauthorized(request):
+        return denied
+    sku = request.path_params["sku"]
+    product = PRODUCTS.get(sku)
+    if product is None:
+        return _problem(404, "Not Found", f"Product {sku} does not exist.")
+    currency = request.query_params.get("currency", "CHF")
+    if currency not in RATES:
+        return _problem(400, "Validation failed", f"Unknown currency {currency}.")
+    # More than the tool returns: its `select` picks and renames what the agent sees.
+    return JSONResponse(
+        {
+            "sku": sku,
+            "title": product["title"],
+            "price": {"amount": round(product["price_chf"] / RATES[currency], 2), "currency": currency},
+            "stock": {"available": product["available"], "warehouse": "ZRH-1"},
+            "supplier": product["supplier"],
+            "language": request.headers.get("accept-language"),
+        }
+    )
+
+
+async def briefing_stream(request: Request) -> Response:
+    """A token stream in another dialect than /chat: named events, the text in "delta"."""
+    if denied := _unauthorized(request):
+        return denied
+    body = await request.json()
+    topic = str(body.get("topic", ""))
+    sentences = [f"Briefing on {topic}.", "Markets were calm this week."]
+    if body.get("length") == "long":
+        sentences.append("Volatility stayed below its yearly average.")
+    words = " ".join(sentences).split(" ")
+
+    async def stream() -> AsyncIterator[str]:
+        yield f"event: status\ndata: {json.dumps({'stage': 'collecting sources'})}\n\n"
+        await asyncio.sleep(0.2 * DELAY)
+        for index, word in enumerate(words):
+            yield f"event: token\ndata: {json.dumps({'delta': word if index == 0 else f' {word}'})}\n\n"
+            await asyncio.sleep(0.05 * DELAY)
+        yield f"event: done\ndata: {json.dumps({'words': len(words)})}\n\n"
+
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+async def published_catalog(request: Request) -> Response:
+    """Stands in for agent-workspace-api's GET /api/catalog/published."""
+    if denied := _unauthorized(request):
+        return denied
+    content = CATALOG_FILE.read_bytes()
+    etag = f'"{hashlib.sha256(content).hexdigest()[:16]}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    return Response(content, media_type="application/json", headers={"ETag": etag})
+
+
 async def echo(request: Request) -> Response:
     authorization = request.headers.get("authorization", "")
     token = (
@@ -298,6 +373,9 @@ app = Starlette(
         Route("/chat", chat, methods=["POST"]),
         Route("/api/contact-lookup/search", search_contacts, methods=["POST"]),
         Route("/api/insight-documents-lookup", insight_document, methods=["POST"]),
+        Route("/api/products/{sku}", get_product),
+        Route("/api/briefings/stream", briefing_stream, methods=["POST"]),
+        Route("/api/catalog/published", published_catalog),
         Route("/echo/{path:path}", echo, methods=["GET", "POST", "PUT", "PATCH", "DELETE"]),
     ]
 )

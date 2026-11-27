@@ -5,6 +5,7 @@ A decoder turns one event into zero or more items:
     text      a piece of the answer; streamed to the agent as an MCP progress message
     status    progress chatter ("thinking"); streamed as a progress message "[status] thinking"
     followup  a suggested next question, collected into StreamResult.followups
+    event     a whole event as {"event", "data"}, collected into StreamResult.events (array())
 
 Pick a decoder in the tool (`decoder=sse.typed()`); write a new one as a plain function when a
 backend speaks another dialect. With stream(..., passthrough=True) the client gets each event as
@@ -18,7 +19,7 @@ from typing import Any, Literal
 
 from httpx2 import ServerSentEvent
 
-ItemKind = Literal["text", "status", "followup"]
+ItemKind = Literal["text", "status", "followup", "event"]
 
 # Progress messages that report a status rather than a piece of the answer start with this, so a
 # client can tell them apart from the answer text.
@@ -40,6 +41,7 @@ class StreamResult:
 
     text: str = ""
     followups: list[Any] = field(default_factory=list)
+    events: list[Any] = field(default_factory=list)
     event_count: int = 0
     updates: int = 0  # progress notifications sent to the client
 
@@ -120,5 +122,21 @@ def typed() -> Decoder:
                 value = decoded  # some backends JSON-encode the list a second time
             return [SseItem("followup", item) for item in (value if isinstance(value, list) else [value])]
         return []
+
+    return decode
+
+
+def array() -> Decoder:
+    """Streams that are neither text nor typed: every event is kept, as {"event": ..., "data": ...}.
+
+    `data` is parsed when it is JSON and kept as text otherwise; the tool returns the list.
+    """
+
+    def decode(event: ServerSentEvent) -> Iterable[SseItem]:
+        try:
+            data: Any = json.loads(event.data)
+        except ValueError:
+            data = event.data
+        return [SseItem("event", {"event": event.event, "data": data})]
 
     return decode

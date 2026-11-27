@@ -15,7 +15,8 @@ async def test_schema(server: FastMCP) -> None:
     assert set(tool.output_schema["properties"]) == {"client_id", "format", "content"}
     # HTML is not offered: the agent chooses between markdown and text.
     assert tool.input_schema["properties"]["format"]["enum"] == ["markdown", "text"]
-    assert tool.annotations is not None and tool.annotations.read_only_hint is True
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is True
 
 
 async def test_get(server: FastMCP) -> None:
@@ -26,7 +27,8 @@ async def test_get(server: FastMCP) -> None:
     assert document is not None
     assert (document["client_id"], document["format"]) == ("512937600", "markdown")
     assert document["content"].startswith("# Retention pack: James R. Gavinski")
-    assert text.structured_content is not None and text.structured_content["format"] == "text"
+    assert text.structured_content is not None
+    assert text.structured_content["format"] == "text"
 
 
 async def test_no_document_tells_the_agent_what_to_do(server: FastMCP) -> None:

@@ -31,6 +31,8 @@ auth:
   client_secret: ""                   # secret: config.local.yaml or STAAT_MCP__AUTH__CLIENT_SECRET
   required_scopes: [access_as_user]   # short names from "Expose an API"
   accept_v1_tokens: true              # also accept v1 tokens (iss https://sts.windows.net/<tenant>/)
+  gpn_claim: user_gpn                 # the token claim with the user's GPN (catalog.admin_users);
+                                      # an optional claim on THIS server's app registration
 
 # TLS verification for every outgoing call: backends, Entra ID token endpoint, JWKS.
 #   false            accept any certificate (TLS-inspecting corporate proxies). Logged loudly at startup.
@@ -118,3 +120,24 @@ backends:
     # auth: obo
     # scopes: [api://<insights-api-client-id>/.default]
     # probe_path: /openapi/v1.json
+
+# Tools and backends as data, published in agent-workspace-api. When enabled, the server fetches
+# GET <base_url>/api/catalog/published every refresh_seconds (ETag: unchanged costs a 304) and
+# offers its tools as <group>_<name> next to the code tools above; a code tool keeps its name.
+# A catalog backend replaces a backend of the same name here. If the API is down, the server keeps
+# the last catalog it got and retries. /health shows the catalog's state and version.
+catalog:
+  enabled: false
+  base_url: ""                         # agent-workspace-api, e.g. https://<api-host>
+                                       # local without the API: http://localhost:9000 (dev/mock_backend.py)
+  scopes: []                           # this server's app token for the API: [api://<api-client-id>/.default]
+  refresh_seconds: 10
+  # GPNs of the people who may run POST /catalog/test (with auth on; 403 for everyone else). A draft
+  # can call any path of a backend, for auth app/api_key with this server's own credentials.
+  # Quoted strings: an unquoted number is a startup error (GPNs can start with 0).
+  # Keep in step with catalog.admin_users of agent-workspace-api.
+  admin_users: []                      # e.g. ['12345678', '012323']
+
+# Secrets catalog backends name with api_key_ref; the catalog itself never holds one.
+# Values in config.local.yaml or STAAT_MCP__SECRETS__<NAME>, never here.
+secrets: {}

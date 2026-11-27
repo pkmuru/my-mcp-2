@@ -31,7 +31,8 @@ async def test_schema(server: FastMCP) -> None:
         "phones",
         "accounts",
     }
-    assert tool.annotations is not None and tool.annotations.read_only_hint is True
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is True
 
 
 async def test_search_lists_the_clients_to_choose_from(server: FastMCP) -> None:

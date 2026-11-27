@@ -48,7 +48,7 @@ class _Model(BaseModel):
 class ServerSettings(_Model):
     name: str = "staat-assist"
     instructions: str | None = None
-    host: str = "0.0.0.0"
+    host: str = "0.0.0.0"  # noqa: S104  # a server in a container listens on every interface
     port: int = 8000
     path: str = "/mcp"
     public_url: str = "http://localhost:8000"
@@ -64,6 +64,9 @@ class AuthSettings(_Model):
     authority_host: str = "login.microsoftonline.com"
     required_scopes: StrList = ["access_as_user"]
     accept_v1_tokens: bool = True
+    # The claim of the user's token that holds their GPN (an optional claim on this server's app
+    # registration). POST /catalog/test checks it against catalog.admin_users.
+    gpn_claim: str = Field(default="user_gpn", min_length=1)
     # Application ID URI of this server; api://<client_id> when empty.
     identifier_uri: str = ""
     # Public client used by `staat-mcp token` (device code flow); client_id when empty.
@@ -123,11 +126,20 @@ class LoggingSettings(_Model):
 BackendAuth = Literal["obo", "app", "passthrough", "api_key", "none"]
 
 
-class BackendSettings(_Model):
+def _absolute_http_url(value: str) -> str:
+    parsed = urlparse(value.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"must be an absolute http(s) URL, got {value!r}")
+    return value.strip().rstrip("/")
+
+
+class BackendFields(_Model):
+    """What a backend is, wherever it is defined: config.yaml (BackendSettings) or the catalog
+    (catalog.specs.BackendSpec). Only the API key differs: a value here, a secret's name there."""
+
     base_url: str
     auth: BackendAuth = "obo"
     scopes: StrList = []
-    api_key: SecretStr = SecretStr("")
     api_key_header: str = "X-Api-Key"
     headers: dict[str, str] = {}
     timeout_seconds: float = Field(default=30.0, gt=0)
@@ -142,11 +154,40 @@ class BackendSettings(_Model):
 
     @field_validator("base_url")
     @classmethod
-    def _absolute_http_url(cls, value: str) -> str:
-        parsed = urlparse(value.strip())
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError(f"must be an absolute http(s) URL, got {value!r}")
-        return value.strip().rstrip("/")
+    def _base_url(cls, value: str) -> str:
+        return _absolute_http_url(value)
+
+
+class BackendSettings(BackendFields):
+    api_key: SecretStr = SecretStr("")
+
+
+class CatalogSettings(_Model):
+    """The published tool catalog (agent-workspace-api): GET {base_url}/api/catalog/published."""
+
+    enabled: bool = False
+    base_url: str = ""
+    # This server's own (app) token for the API; not sent when auth.enabled is false.
+    scopes: StrList = []
+    refresh_seconds: float = Field(default=10.0, gt=0)
+    # GPNs of the people who may run POST /catalog/test (with auth on): that route can call any path
+    # of a backend, with this server's own credentials for app/api_key. Exact strings.
+    admin_users: StrList = []
+
+    @field_validator("base_url")
+    @classmethod
+    def _base_url(cls, value: str) -> str:
+        return _absolute_http_url(value) if value.strip() else ""
+
+    @field_validator("admin_users", mode="before")
+    @classmethod
+    def _gpns_are_text(cls, value: object) -> object:
+        # An unquoted GPN is a YAML number: 012323 even becomes 5331 (octal). Refuse it, never guess.
+        if isinstance(value, list) and (numbers := [item for item in value if not isinstance(item, str)]):
+            raise ValueError(
+                f"GPNs must be quoted strings, e.g. ['012323']; not text: {', '.join(map(repr, numbers))}"
+            )
+        return value
 
 
 # The YAML files of the current load; set by load_settings, read by settings_customise_sources.
@@ -168,10 +209,14 @@ class Settings(BaseSettings):
     # Feature name -> on/off. A feature that is not listed is off.
     features: dict[str, bool] = {}
     backends: dict[str, BackendSettings] = {}
+    catalog: CatalogSettings = CatalogSettings()
+    # Secret name -> value. Catalog backends name their API key here (api_key_ref), so the catalog
+    # never holds a secret. config.local.yaml or STAAT_MCP__SECRETS__<NAME>.
+    secrets: dict[str, SecretStr] = {}
 
     _files: list[Path] = PrivateAttr(default_factory=list)
 
-    @field_validator("backends", "features", mode="before")
+    @field_validator("backends", "features", "secrets", mode="before")
     @classmethod
     def _lowercase_names(cls, value: Any) -> Any:
         # Environment variable names are case-insensitive, so names are compared in lower case.
@@ -236,6 +281,15 @@ class Settings(BaseSettings):
                         "false; it is called without Authorization.",
                     )
                 )
+        catalog = self.catalog
+        if catalog.enabled and not catalog.base_url:
+            found.append(("error", "catalog.enabled is true but catalog.base_url is empty."))
+        if catalog.enabled and auth.enabled and not catalog.scopes:
+            found.append(
+                ("warning", "catalog.scopes is empty; the catalog API cannot be called with a token.")
+            )
+        if catalog.enabled and auth.enabled and not catalog.admin_users:
+            found.append(("warning", "catalog.admin_users is empty; nobody can run POST /catalog/test."))
         return found
 
 

@@ -16,7 +16,8 @@ async def test_schema(server: FastMCP) -> None:
     # The agent sees our field names, not the backend's (id/state/customerName).
     assert order.output_schema is not None
     assert set(order.output_schema["properties"]) == {"order_id", "status", "customer", "total_chf", "lines"}
-    assert order.annotations is not None and order.annotations.read_only_hint is True
+    assert order.annotations is not None
+    assert order.annotations.read_only_hint is True
 
 
 async def test_get(server: FastMCP) -> None:
