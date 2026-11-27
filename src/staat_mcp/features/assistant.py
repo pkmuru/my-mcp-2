@@ -1,5 +1,8 @@
 """Assistant: free-text questions answered by the STAAT assistant. Reference for SSE tools.
 
+REFERENCE ONLY: switched off in config.yaml (features.assistant: false). These tools are served as
+catalog records now, inserted by sql/seed_catalog_staat.sql of agent-workspace-api.
+
 Tools (agent-facing names): assistant_ask, assistant_chat.
 
 The backend streams its answer as typed events (start, status, streaming..., followup, end).

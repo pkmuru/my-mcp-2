@@ -1,5 +1,8 @@
 """Insights: a client's insight document (retention pack).
 
+REFERENCE ONLY: switched off in config.yaml (features.insights: false). These tools are served as
+catalog records now, inserted by sql/seed_catalog_staat.sql of agent-workspace-api.
+
 Tools (agent-facing names): insights_get.
 
 The document is looked up by client id, which contacts_search finds. Backend: `insights` (today the

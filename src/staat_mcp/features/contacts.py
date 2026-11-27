@@ -1,5 +1,8 @@
 """Contacts: find the clients the signed-in user may see.
 
+REFERENCE ONLY: switched off in config.yaml (features.contacts: false). These tools are served as
+catalog records now, inserted by sql/seed_catalog_staat.sql of agent-workspace-api.
+
 Tools (agent-facing names): contacts_search.
 
 Each match carries the client id that insights_get takes, so the usual flow is: contacts_search,
