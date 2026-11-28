@@ -3,41 +3,45 @@
 An MCP server that exposes STAAT backend APIs as typed tools for an AI agent.
 Built with [FastMCP](https://gofastmcp.com) 4, managed with [uv](https://docs.astral.sh/uv/).
 
-```
-AI agent ──────user token──▶ staat-mcp ──▶ orders backend      (REST)
- (MCP over HTTP)                validates the  ──▶ assistant backend   (SSE, streamed live)
-                                token, runs the ──▶ contacts, insights (REST, the lookup service today)
-                                tool, gets an  ──▶ ...
-                                OBO token per backend
-```
+It demonstrates the two ways this server offers a tool:
 
-- **Auth:** the agent sends the user's Entra ID access token for this server. It is validated
-  (audience, issuer, `access_as_user` scope), then exchanged On-Behalf-Of the user (MSAL) for a
-  token for each backend.
-- **Tools:** each tool is a small async Python function with Pydantic request and response models.
-  Those models are the contract the LLM sees, independent of the backend's own JSON.
-- **SSE backends:** the tool reads the stream as it arrives and passes each piece to the agent as
-  an MCP progress notification, so the client can show it live. It returns the complete answer as
-  the tool result.
-- **Troubleshooting:** every log line of one tool call carries the same `request_id`, which is also
-  sent to the backend as `x-request-id`. There is an optional full wire log, `check --probe`, and
-  diagnostics tools.
-- **TLS:** certificate verification is off by default (`tls.verify: false`), for TLS-inspecting
-  proxies.
+| Way | What it is | Add or change one | Use it when |
+|---|---|---|---|
+| **Custom code** | A Python function in `src/staat_mcp/features/` | Code change, tests, release | The tool needs logic: several calls, reshaping, validation |
+| **Catalog (dynamic)** | A record published in agent-workspace-api | Publish in the UI; live within seconds, no release | The tool is one backend call (REST or SSE) |
+
+`orders` and `assistant` are **reference samples** of the custom-code way (REST and SSE). They call
+the local mock backend, are not real STAAT services and are not meant for production; copy them
+when you write a real code tool. The real STAAT tools (`contacts_search`, `insights_get`,
+`assistant_ask`, `assistant_chat`) are catalog records.
+
+What it gives the business:
+
+- **New tools without a release.** A tool that is one backend call is published in the catalog and
+  reaches agents within seconds.
+- **The agent acts as the signed-in user.** Every backend call carries a token issued for that
+  user (Entra ID, On-Behalf-Of), so users only see what they may see.
+- **Guided workflows.** Skills tell the agent how to combine tools ("find the client, ask which
+  one, then get the document").
+- **Live answers.** Streaming backends are shown to the user while they answer.
+- **Traceable.** Every tool call has a reference that finds it in the logs.
+
+How it works and why (flows, catalog refresh, streaming, security, project layout, deployment):
+**[ARCHITECTURE.md](ARCHITECTURE.md)**. Azure releases: [release-instructions.md](release-instructions.md).
 
 ## Contents
 
 - [Quick start](#quick-start)
 - [Configuration](#configuration)
 - [Contacts and insight documents](#contacts-and-insight-documents)
-- [Add a tool](#add-a-tool)
+- [Add a tool in code](#add-a-tool-in-code)
+- [Add a tool in the catalog](#add-a-tool-in-the-catalog)
 - [Add a backend](#add-a-backend)
 - [Add a feature area](#add-a-feature-area)
-- [Streaming (SSE) backends](#streaming-sse-backends)
+- [Add a skill](#add-a-skill)
+- [Write a streaming (SSE) tool](#write-a-streaming-sse-tool)
 - [Troubleshooting](#troubleshooting)
-- [Project layout](#project-layout)
 - [Development](#development)
-- [Deployment](#deployment)
 
 ## Quick start
 
@@ -56,10 +60,13 @@ uv run dev/mock_backend.py                 # terminal 1: stand-in backends on :9
 uv run staat-mcp serve --reload            # terminal 2: http://localhost:8000/mcp
 uv run fastmcp list http://localhost:8000/mcp
 uv run fastmcp call http://localhost:8000/mcp orders_get order_id=ORD-1001
-uv run fastmcp call http://localhost:8000/mcp assistant_ask question="What is the house view?"
-uv run fastmcp call http://localhost:8000/mcp contacts_search last_name=gavinski
-uv run fastmcp call http://localhost:8000/mcp insights_get client_id=512937600
 ```
+
+That is the custom-code sample (`orders_*`, served by the mock). The STAAT tools (`contacts_search`, `insights_get`,
+`assistant_ask`, `assistant_chat`) are catalog records: run agent-workspace-api with
+`sql/seed_catalog_staat.sql` (its backends point at this mock on `:9000`) and set
+`catalog: {enabled: true, base_url: <agent-workspace-api URL>}` in `config.local.yaml`. See
+[Contacts and insight documents](#contacts-and-insight-documents).
 
 **With Entra ID.** Fill in `auth.tenant_id`, `auth.client_id` and `auth.client_secret` in
 `config.local.yaml`, then:
@@ -78,7 +85,8 @@ To browse and call tools in a UI, run `npx @modelcontextprotocol/inspector`. Cho
 1. **Expose an API.** Application ID URI `api://<client_id>`, scope `access_as_user`.
 2. **Certificates & secrets.** Create a client secret and put it in `auth.client_secret`.
 3. **API permissions.** Add a delegated permission on every backend API with `auth: obo`, an
-   application permission for `auth: app`, then grant admin consent.
+   application permission for `auth: app` and for agent-workspace-api (`catalog.scopes`), then
+   grant admin consent.
 4. **Token source.** The agent's token must be requested for
    `api://<client_id>/access_as_user`. A token issued for another audience cannot be exchanged.
 5. For `staat-mcp token` only: under Authentication, set **Allow public client flows** = Yes, or
@@ -109,11 +117,11 @@ Everything is YAML; there is no `.env`. Sources are deep-merged, highest priorit
 | `logging` | `level`, `format` (`console`/`json`), `payloads`, `http_trace`, `show_tokens`, `max_body_chars`, `levels` |
 | `features` | `<name>: true` or `false`; a feature that is not listed is off |
 | `backends` | `<name>: {base_url, auth, scopes, endpoints, headers, timeout_seconds, stream_idle_timeout_seconds, stream_total_timeout_seconds, api_key, api_key_header, probe_path}` |
-| `catalog` | `enabled` (default `false`), `base_url` (agent-workspace-api), `scopes` (this server's app token for it), `refresh_seconds` (default 10), `admin_users` (GPNs, as quoted strings, who may run `POST /catalog/test`). See [Catalog tools](#catalog-tools-tools-as-data) |
+| `catalog` | `enabled` (default `false`), `base_url` (agent-workspace-api), `scopes` (this server's app token for it), `refresh_seconds` (default 10), `admin_users` (GPNs, as quoted strings, who may run `POST /catalog/test`). See [Add a tool in the catalog](#add-a-tool-in-the-catalog) |
 | `secrets` | `<name>: <value>`: the API keys catalog backends name with `api_key_ref`. `config.local.yaml` or `STAAT_MCP__SECRETS__<NAME>` |
 
 Backend `endpoints` are the paths the tools call, by name, relative to `base_url`. A tool names
-the endpoint (`backend("contacts").post("search", ...)`), never the path, so when a backend moves an
+the endpoint (`backend("orders").get("order", ...)`), never the path, so when a backend moves an
 endpoint you change the configuration, not the code. `{name}` in a path is a path parameter that
 the tool fills in, percent-encoded:
 
@@ -143,56 +151,39 @@ Backend `auth` modes:
 
 ## Contacts and insight documents
 
-Two features, each with its own backend entry: `contacts` and `insights`. Today the STAAT Assist
-Lookup Service (`app-lookup-api`) serves both, but they are configured separately so either can move
-to another service (base URL, app registration, scopes) without touching the other.
+The STAAT tools are catalog records, not Python: `sql/seed_catalog_staat.sql` of
+agent-workspace-api inserts and publishes three backends (`contacts`, `insights`, `assistant`) and
+four tools. The seed points the backends at this repository's mock (`http://localhost:9000`);
+change them to the real services in agent-workspace-api (base URL, `auth: obo`, scopes) before
+using it anywhere else.
 
-| Tool | Backend | Endpoint | Returns |
-|---|---|---|---|
-| `contacts_search` | `contacts` | `POST /api/contact-lookup/search` | Clients matching a name, client id, phone number or free text, each with its `client_id`, date of birth, addresses, phones and accounts |
-| `insights_get` | `insights` | `POST /api/insight-documents-lookup` | One client's insight document (retention pack), as `markdown` (default) or `text` |
+| Tool | Backend | Returns |
+|---|---|---|
+| `contacts_search` | `contacts`, `POST /api/contact-lookup/search` | Clients matching a name, client id, phone number or free text: `client_id`, date of birth, addresses, phones, accounts, and `total` |
+| `insights_get` | `insights`, `POST /api/insight-documents-lookup` | One client's insight document (retention pack), as `markdown` or `text` |
+| `assistant_ask`, `assistant_chat` | `assistant`, `POST /chat` (SSE) | The assistant's answer, streamed live (see [Write a streaming tool](#write-a-streaming-sse-tool)) |
 
-The agent drives the flow: `contacts_search`, then it lists the matches and asks the user which
-client they mean, then `insights_get` with that client's id. The tool descriptions tell the agent
-to do this, so it works with any MCP client and with `stateless: true`.
+The skill [`client-insights`](src/staat_mcp/skills/client-insights/SKILL.md) tells the agent how to
+use the first two together: search, ask the user which client when several match, then get the
+document.
 
-- **Splits.** The contacts service returns only clients in the user's splits (its `user-splits.json`)
-  and only their accounts in those splits. A user without splits gets a message saying so.
-- **GPN.** `insights_get` has no GPN argument. The insights service reads the financial advisor's GPN
-  from the `gpn` claim of the token it receives, so the agent can only read documents as the user.
-- **HTML** is not offered: it is the source page, many times the size of the markdown.
-
-Real backend, in `config.local.yaml` or the environment (`config.yaml` has the commented values).
-The endpoint paths (`contacts.endpoints.search`, `insights.endpoints.document`) are already in
-`config.yaml`; override them too if the real service uses other paths:
-
-```yaml
-backends:
-  contacts:
-    base_url: https://<contacts-host>
-    auth: obo
-    scopes: [api://<contacts-api-client-id>/.default]
-    probe_path: /openapi/v1.json     # reachability only: anonymous, so it does not test the token
-  insights:
-    base_url: https://<insights-host>
-    auth: obo
-    scopes: [api://<insights-api-client-id>/.default]
-    probe_path: /openapi/v1.json
-```
-
-While both are the Lookup Service, both entries carry its host and `api://<lookup-api-client-id>/.default`.
+Today the STAAT Assist Lookup Service (`app-lookup-api`) serves both `contacts` and `insights`.
+They are separate backends so either can move to another service without touching the other. For
+the real services:
 
 1. Give this server's app registration the delegated permission `access_as_user` on each API
    (the contacts one and the insights one), and grant admin consent.
-2. On the insights API's app registration, emit the `gpn` optional claim. The OBO token is issued
-   for that API, so its claims come from that registration.
-3. List the user in the contacts service's `user-splits.json` (the Lookup Service's today).
+2. On the insights API's app registration, emit the `gpn` optional claim. The insights service
+   reads the advisor's GPN from the token it receives, so the agent can only read documents as the
+   signed-in user.
+3. List the user in the contacts service's `user-splits.json`. It returns only clients, and
+   accounts, in the user's splits.
 
-## Add a tool
+## Add a tool in code
 
-A tool that is one backend call (REST or SSE) with no logic of its own can be **data**: publish it
-in the catalog of agent-workspace-api, no code and no redeploy. See
-[Catalog tools](#catalog-tools-tools-as-data). Everything else is a Python function, as below.
+A tool that is one backend call (REST or SSE) with no logic of its own can be **data**: see
+[Add a tool in the catalog](#add-a-tool-in-the-catalog). Everything else is a Python function, as
+below.
 
 Tools are grouped by business domain: one module per domain in `src/staat_mcp/features/`
 (`orders.py`, `assistant.py`), each with its own FastMCP server called `mcp`. The agent sees a tool
@@ -249,14 +240,13 @@ backends:
 - **Tests** go in `tests/test_<domain>.py` (copy `tests/test_orders.py`). An in-memory MCP client
   calls the tool against `dev/mock_backend.py`, so the mock backend needs the endpoint too.
 
-### Catalog tools (tools as data)
+## Add a tool in the catalog
 
-With `catalog.enabled: true` the server fetches `GET <catalog.base_url>/api/catalog/published`
-every `refresh_seconds` (with `If-None-Match`, so an unchanged catalog costs a 304) and offers its
-enabled tools as `<group>_<name>` next to the Python tools. Agents see a published change on their
-next `tools/list`, without a restart. One record is one tool is one backend call;
-`tests/data/catalog.example.json` is a full example and the contract with agent-workspace-api
-(`tests/data/catalog.api.example.json` is a copy of the API's own example, which must load too):
+Publish a record in agent-workspace-api; with `catalog.enabled: true` this server offers it as
+`<group>_<name>` within `catalog.refresh_seconds`, without a restart. An agent sees it the next
+time it lists the tools. One record is one tool is one backend call
+(`tests/data/catalog.example.json` is a full example). How the refresh works:
+[ARCHITECTURE.md](ARCHITECTURE.md#the-catalog).
 
 ```json
 {
@@ -279,27 +269,14 @@ next `tools/list`, without a restart. One record is one tool is one backend call
 | `errors` | `{status, contains?, message}`: a matching backend error becomes `message` (a template) for the agent |
 
 - **Backends** can be catalog records too: the fields of `backends:` plus `name` and `enabled`,
-  with `api_key_ref` (a name under `secrets:`) instead of `api_key`. `backend("x")` looks in the
-  catalog first, then in `backends:`.
+  with `api_key_ref` (a name under `secrets:`) instead of `api_key`.
 - **A Python tool keeps its name.** A catalog tool with the same name is skipped and logged.
-- **If the API is down**, at startup or later, the server keeps the last catalog it got and
-  retries. A record that does not validate is logged and skipped. `GET /health` shows
-  `catalog: {state, version, tools, checked_at}`.
 - **Try a draft** with `POST /catalog/test` and `{"tool": {...}, "arguments": {...}}`. It runs the
-  draft once, as the caller (real OBO), against a published or configured backend, and answers
-  `{ok, result, error, trace: {method, url, request_headers, request_body, status, response_body |
-  sse_events, duration_ms}, request_id}`. Authorization and API-key headers are redacted. With auth on,
-  it needs a valid bearer token for this server (401 otherwise) whose GPN is in
-  `catalog.admin_users` (403 otherwise, with `reason` `no_gpn_claim` or `not_admin_user`). A draft
-  can call any path of a backend, and a backend with `auth: app` or `api_key` is called with this
-  server's own credentials, so only the people who publish tools belong on the list.
-  - Keep `catalog.admin_users` in step with `catalog.admin_users` of agent-workspace-api.
-  - The GPN is read from the claim `auth.gpn_claim` (default `user_gpn`), which must be configured
-    as an optional claim on **this server's** app registration, so it is in the user's token for
-    `api://<client_id>/access_as_user`. GPNs are compared as exact strings, so quote them in YAML
-    (`['012323']`): an unquoted number stops startup.
-  - Browsers on a `server.cors_origins` origin may call it (preflight with `Authorization` and
-    `Content-Type`).
+  draft once, as you, and answers `{ok, result, error, trace: {method, url, request_headers,
+  request_body, status, response_body | sse_events, duration_ms}, request_id}`. With auth on, your
+  GPN must be in `catalog.admin_users` (quoted strings: `['012323']`; keep the list in step with
+  agent-workspace-api's) and your token must carry it in the claim `auth.gpn_claim`, an optional
+  claim on this server's app registration. Browsers on a `server.cors_origins` origin may call it.
 - **Locally**, `dev/mock_backend.py` serves the example catalog (and re-reads the file on every
   request, so edits show up). Set `catalog: {enabled: true, base_url: http://localhost:9000}` and
   `secrets: {briefings_api_key: dev-key}` in `config.local.yaml`, then
@@ -320,8 +297,9 @@ next `tools/list`, without a restart. One record is one tool is one backend call
 ## Add a feature area
 
 A feature area is a business domain: a module in `src/staat_mcp/features/` with its own FastMCP
-server `mcp`, mounted under the server's name. `orders` (REST) and `assistant` (SSE) are the
-references; `diagnostics` holds the troubleshooting tools. To add one:
+server `mcp`, mounted under the server's name. Two reference samples to copy from, neither a real
+service: `orders` (REST, on locally) and `assistant` (SSE, off, because the catalog serves its
+tools). `diagnostics` holds the troubleshooting tools. To add one:
 
 1. Copy `features/_template.py` to `features/<domain>.py`, rename `things`, write the tools. The
    template's docstring has a checklist.
@@ -332,10 +310,42 @@ references; `diagnostics` holds the troubleshooting tools. To add one:
 4. Copy `tests/test_orders.py` to `tests/test_<domain>.py`, add the endpoints to
    `dev/mock_backend.py`, and add the tool names to `tests/test_server.py`.
 
-Auth, logging, middleware and error handling apply to it automatically. Turn a feature off with
+Auth, logging, middleware and error handling apply to it automatically
+([how](ARCHITECTURE.md#middleware-and-errors)). Turn a feature off with
 `<domain>: false`. A feature missing from `features:` is off, and the startup log says so.
 
-## Streaming (SSE) backends
+## Add a skill
+
+A tool description says what one tool does. A **skill** says how to use several tools together:
+the order, what to ask the user, what to show. The agent reads a skill only when the user's request
+needs it. Every folder in `src/staat_mcp/skills/` is served
+([FastMCP skills](https://gofastmcp.com/docs/servers/skills)):
+
+```
+src/staat_mcp/skills/
+  client-insights/
+    SKILL.md        frontmatter (name, description) + the instructions, in markdown
+```
+
+```markdown
+---
+name: client-insights
+description: Find a client the user may see and show that client's insight document. Use when ...
+---
+# Client insights
+Two tools, always in this order: `contacts_search`, then `insights_get`. ...
+```
+
+- **Add a skill:** a new folder with a `SKILL.md`. `name` must be the folder name (lowercase,
+  digits, hyphens). The `description` is what the agent matches the user's request against, so
+  say *when* to use it. More files in the folder (examples, templates) are served next to it.
+- A broken `SKILL.md` stops the server at startup, with the fix in the error.
+- **Clients** find skills with the MCP Skills extension (`skills/list`), or read them as resources
+  (`skill://client-insights/SKILL.md`). With FastMCP:
+  `Client(url, extensions=[SkillsClientExtension()])`, then `await client.list_skills()`.
+- `tests/test_server.py` checks that the skills are served.
+
+## Write a streaming (SSE) tool
 
 A streaming tool takes `ctx: Context` and uses `.stream()` with a decoder for the backend's event
 format. Decoders live in `core/sse.py`: `text()` and `typed()`. A new dialect is a
@@ -348,9 +358,8 @@ result = await backend("assistant").stream(
 return AssistantAnswer(answer=result.text, followups=result.followups)
 ```
 
-1. Each piece of text goes to the client as an MCP **progress notification** while the backend is
-   still streaming. Status events go the same way, prefixed `"[status] "`. MCP log notifications
-   are deprecated since protocol 2026-07-28, so they are not used.
+1. Each piece of text goes to the client as an MCP progress notification while the backend is
+   still streaming. Status events go the same way, prefixed `"[status] "`.
 2. The tool returns the complete answer, which is what the LLM reasons over.
 3. Timeouts: `stream_idle_timeout_seconds` is the longest silence allowed between events, and
    `stream_total_timeout_seconds` is the budget for the whole stream.
@@ -382,24 +391,6 @@ result = await backend("assistant").stream(
 )
 ```
 
-An MCP tool cannot answer with an event stream itself: its result is a single message. Over
-Streamable HTTP, though, a call that sends notifications is answered as `text/event-stream`. So
-the caller does receive SSE, one event per backend event while it arrives, then the result:
-
-```
-HTTP/1.1 200 OK
-content-type: text/event-stream
-
-event: message
-data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"p1","progress":1.0,"message":"event: message\ndata: {\"key\": \"answer\", \"type\": \"start\", \"value\": null}\n\n"}}
-
-event: message
-data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"p1","progress":3.0,"message":"event: message\ndata: {\"key\": \"answer\", \"type\": \"streaming\", \"value\": \"You\"}\n\n"}}
-...
-event: message
-data: {"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"answer":"You asked: ...","followups":["Tell me more","Why?"]}, ...}}
-```
-
 Each progress `message` is exactly one backend event, blank line included, so a client can write
 it straight into its own SSE response:
 
@@ -409,7 +400,8 @@ async def on_progress(progress: float, total: float | None, message: str | None)
 ```
 
 The tool still returns the complete decoded answer for the LLM. Offer one style per capability
-in production; `assistant_ask` and `assistant_chat` exist side by side only to show both.
+in production; `assistant_ask` and `assistant_chat` exist side by side only to show both. What
+goes over the wire: [ARCHITECTURE.md](ARCHITECTURE.md#streaming).
 
 ## Troubleshooting
 
@@ -427,10 +419,10 @@ One tool call in the log (console format):
 | Tool arguments/results and backend bodies | `logging.payloads: true` (contains client data) |
 | Every backend request and response in full, SSE events one by one | `logging.http_trace: true`. Tokens appear as `…a1b2c3 aud=… scp=… exp_in=54m` unless `show_tokens: true` |
 | Logs for a collector | `logging.format: json` |
-| Is the config valid? Can we reach Entra ID and each backend? | `uv run staat-mcp check --probe` |
+| Is the config valid? Can we reach Entra ID, the catalog and each configured backend? | `uv run staat-mcp check --probe` |
 | The agent reported `(reference 66b99763520d)` | `grep 66b99763520d` in the log: URL, status, body, root cause and a hint |
 | What does the server see in my token? | Tool `diagnostics_whoami`. Diagnostics tools are off by default; `config.local.example.yaml` turns them on |
-| Does the OBO exchange for backend X work? | Tool `diagnostics_check_backend name=X` (config → token → HTTP) |
+| Does the OBO exchange for backend X work? | Tool `diagnostics_check_backend name=X` (config → token → HTTP), for configured and catalog backends |
 
 | Symptom (log line `backend answered with an error` / `backend call failed`, or the startup output) | Usual cause |
 |---|---|
@@ -446,49 +438,6 @@ One tool call in the log (console format):
 | Startup: `Extra inputs are not permitted` | A misspelled key in YAML; the error names it |
 | Client gets no live progress | The call must carry `_meta.progressToken`. FastMCP clients always send one and deliver the messages to `progress_handler` |
 
-## Project layout
-
-```
-config.yaml                    all settings, documented (committed)
-config.local.example.yaml      copy to config.local.yaml for secrets/overrides (gitignored)
-src/staat_mcp/
-  cli.py                       staat-mcp serve | check [--probe] | token
-  settings.py                  typed settings, YAML layering, problems()
-  logs.py                      structlog setup (console/json), shared by all libraries
-  app.py                       build_server(): auth, middleware, features, catalog, /health; create_app()
-  asgi.py                      `app` for deployments
-  core/
-    auth.py                    EntraJWTVerifier (inbound), TokenBroker (MSAL OBO/app), current_user()
-    backend.py                 backend("name"): request/get/post/.../stream, auth headers, error mapping
-    sse.py                     SSE decoders: text(), typed(), array()
-    http.py                    shared httpx2 client, TLS verify, http_trace hooks
-    middleware.py              request_id/tool/user context + timing for every tool call
-    errors.py, tokens.py       BackendError + problem details; JWT display/masking
-    runtime.py                 process-wide settings, HTTP client and token broker
-  catalog/                     tools as data, from agent-workspace-api (off unless catalog.enabled)
-    specs.py                   BackendSpec, ToolSpec, the ${args.x} templates
-    snapshot.py                Catalog: background refresh with ETag, keeps the last good snapshot
-    tool.py                    CatalogProvider, DeclarativeTool
-    test_route.py              POST /catalog/test (catalog.admin_users only)
-  features/                    one module per business domain, tools named <domain>_<function>
-    __init__.py                FEATURES list, mounting, the server instructions the agent reads
-    orders.py                  orders_get, orders_search (REST reference)
-    assistant.py               assistant_ask, assistant_chat (SSE references: decoded / passthrough)
-    contacts.py                contacts_search (backend contacts)
-    insights.py                insights_get (backend insights)
-    diagnostics.py             diagnostics_whoami, diagnostics_check_backend
-    _template.py               copy-me for a new domain
-dev/mock_backend.py            stand-in backends (REST, typed SSE, lookup service, /echo, the catalog and its
-                               backends) for local runs and tests
-tests/                         pytest; no network, no Entra ID
-  test_<feature>.py            one file per feature (test_orders.py is the one to copy)
-  test_server.py               tool names and instructions the agent sees
-  test_catalog*.py             catalog records, templates, refresh, catalog tools, /catalog/test
-  test_backend.py, test_*.py   core: backend calls, SSE, auth, settings, logging
-  data/catalog.example.json    the published catalog as agent-workspace-api serves it (the contract)
-  data/catalog.api.example.json  a copy of agent-workspace-api's own example
-```
-
 ## Development
 
 ```bash
@@ -498,16 +447,5 @@ uv run ty check                                 # types (a warning fails too)
 uv run staat-mcp serve --reload                 # restarts on .py and .yaml changes
 ```
 
-## Deployment
-
-```bash
-STAAT_MCP_CONFIG=/etc/staat-mcp/config.yaml \
-STAAT_MCP__AUTH__CLIENT_SECRET=... \
-uv run uvicorn staat_mcp.asgi:app --host 0.0.0.0 --port 8000
-```
-
-- The server is stateless (`server.stateless: true`), so any replica can serve any request. Health
-  is `GET /health`.
-- Before exposing it beyond a trusted network: keep `features.diagnostics.enabled: false` (the
-  default) and `logging.show_tokens: false`, and set `tls.verify` to the corporate CA bundle once
-  it is available.
+Where each file is and what it does: [ARCHITECTURE.md](ARCHITECTURE.md#project-layout).
+Running it in production: [ARCHITECTURE.md](ARCHITECTURE.md#deployment).

@@ -111,15 +111,28 @@ def test_user_scopes() -> None:
     assert auth.user_scopes == ["api://abc/access_as_user"]
 
 
+def test_catalog_needs_the_client_secret() -> None:
+    # With every backend in the catalog (as on Azure), only the catalog needs the secret.
+    settings = Settings(
+        auth={"enabled": True, "tenant_id": "t", "client_id": "c"},
+        catalog={"enabled": True, "base_url": "https://api", "scopes": ["api://api/.default"]},
+    )
+    warnings = [m for level, m in settings.problems() if level == "warning"]
+    assert any(w.startswith("auth.client_secret is empty; catalog cannot get tokens") for w in warnings)
+
+
 def test_shipped_config_is_valid() -> None:
     root = Path(__file__).resolve().parents[1]
     settings = load_settings(root / "config.yaml")
-    assert {"orders", "assistant", "contacts", "insights"} <= set(settings.backends)
+    assert {"orders", "assistant"} <= set(settings.backends)
     # Read without the developer's config.local.yaml: diagnostics must be off in the committed file.
     shipped = yaml.safe_load((root / "config.yaml").read_text())
     assert shipped["features"]["diagnostics"] is False
     # The file release builds ship to Azure must load too: a typo there would stop the server there.
-    assert set(load_settings(root / "config.azure.yaml").backends) == {"contacts", "insights"}
+    # Every tool there comes from the catalog; no Python feature is on.
+    azure = load_settings(root / "config.azure.yaml")
+    assert azure.catalog.enabled
+    assert not any(azure.features.values())
 
 
 def test_admin_users_must_be_quoted_gpns(tmp_path: Path) -> None:

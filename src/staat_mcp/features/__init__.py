@@ -1,30 +1,33 @@
-"""Feature areas: one module per business domain, each with its own FastMCP server called `mcp`.
+"""Feature areas: tools written in Python, one module per business domain, each with its own
+FastMCP server called `mcp`. (Tools that are one backend call can be catalog records instead.)
 
 The server's name is the feature's name everywhere: the agent sees its tools as <name>_<function>
-(orders_get, orders_search, assistant_ask) and config.yaml switches it on under `features: <name>`.
+(orders_get, orders_search) and config.yaml switches it on under `features: <name>`.
 Name features and tools after what they do for the user, never after how they are served.
+
+    orders       reference sample for REST tools (mock backend, not a real service), on locally
+    assistant    reference sample for SSE tools, off: the catalog serves assistant_ask/assistant_chat
+    diagnostics  troubleshooting tools, off except in config.local.yaml
 
 To add a feature:
   1. copy _template.py to <domain>.py and write its tools,
   2. import it below and add `<domain>.mcp` to FEATURES,
   3. add `<domain>: true` under `features:` in config.yaml, and its backend under `backends:` with
      the paths of the endpoints its tools name under `endpoints:`.
-Authentication, logging and error handling of the main server apply to it automatically.
+Authentication, middleware, logging and error handling of the main server apply to it automatically.
 """
 
 import structlog
 from fastmcp import FastMCP
 
 from ..settings import Settings
-from . import assistant, contacts, diagnostics, insights, orders
+from . import assistant, diagnostics, orders
 
 log = structlog.get_logger(__name__)
 
 FEATURES: list[FastMCP] = [
     orders.mcp,
     assistant.mcp,
-    contacts.mcp,
-    insights.mcp,
     diagnostics.mcp,
 ]
 

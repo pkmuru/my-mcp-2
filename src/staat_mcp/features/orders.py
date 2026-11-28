@@ -1,4 +1,8 @@
-"""Orders: look up and search customer orders. Reference for REST tools.
+"""Orders: look up and search customer orders. THE SAMPLE FOR REST TOOLS.
+
+REFERENCE SAMPLE: not a real STAAT service. It calls dev/mock_backend.py and exists to show how a
+tool is written in Python (the "custom code" way; the other way is a catalog record). Copy it for
+a real code tool. On in config.yaml for local runs, off on Azure (config.azure.yaml).
 
 Tools (agent-facing names): orders_get, orders_search.
 

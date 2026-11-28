@@ -259,12 +259,14 @@ class Settings(BaseSettings):
                         "or set auth.enabled: false for local development without Entra ID.",
                     )
                 )
-        needs_secret = [n for n, b in self.backends.items() if b.auth in ("obo", "app")]
+        needs_secret = [f"backends.{n}" for n, b in self.backends.items() if b.auth in ("obo", "app")]
+        if self.catalog.enabled and auth.enabled:  # its app token, and OBO for the catalog's backends
+            needs_secret.append("catalog")
         if needs_secret and not auth.client_secret.get_secret_value():
             found.append(
                 (
                     "warning",
-                    f"auth.client_secret is empty; backends {needs_secret} cannot get tokens "
+                    f"auth.client_secret is empty; {', '.join(needs_secret)} cannot get tokens "
                     "(config.local.yaml or STAAT_MCP__AUTH__CLIENT_SECRET).",
                 )
             )

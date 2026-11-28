@@ -1,7 +1,9 @@
-"""Assistant: free-text questions answered by the STAAT assistant. Reference for SSE tools.
+"""Assistant: free-text questions answered by the STAAT assistant. THE SAMPLE FOR SSE TOOLS.
 
-REFERENCE ONLY: switched off in config.yaml (features.assistant: false). These tools are served as
-catalog records now, inserted by sql/seed_catalog_staat.sql of agent-workspace-api.
+SAMPLE, OFF: switched off in config.yaml (features.assistant: false), because the same two tools
+are served as catalog records (sql/seed_catalog_staat.sql of agent-workspace-api). Copy this module
+when a streaming tool needs Python logic a catalog record cannot express. Switching it on hides the
+catalog records of the same name. tests/test_assistant.py keeps it working.
 
 Tools (agent-facing names): assistant_ask, assistant_chat.
 

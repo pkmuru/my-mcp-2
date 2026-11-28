@@ -2,7 +2,8 @@
 
 staat-mcp serve [--reload]      run the MCP server (http://<host>:<port>/mcp)
 staat-mcp check [--probe]       validate the configuration, list backends and tools; --probe also
-                                tests Entra ID and every backend over the network
+                                tests Entra ID, the catalog and every configured backend over the
+                                network
 staat-mcp token                 sign in (device code) and print a user token for this server,
                                 for the MCP Inspector, `fastmcp call --auth` or the example agent
 """
@@ -96,7 +97,9 @@ def serve(
 @app.command()
 def check(
     config: ConfigOption = None,
-    probe: Annotated[bool, typer.Option(help="Also test Entra ID and each backend over the network")] = False,
+    probe: Annotated[
+        bool, typer.Option(help="Also test Entra ID, the catalog and each backend over the network")
+    ] = False,
 ) -> None:
     """Validate the configuration and show what the server would expose."""
     settings = _load(config)
@@ -139,11 +142,12 @@ def check(
 
 async def _probe(settings: Settings) -> bool:
     """Network checks; True when something failed."""
+    from .catalog.snapshot import Catalog
     from .core.auth import TokenBroker
     from .core.backend import BackendClient, root_cause
+    from .core.checks import run_checks
     from .core.errors import problem_text
-    from .core.http import create_http_client
-    from .core.runtime import Runtime, set_runtime
+    from .core.runtime import Runtime
 
     failed = False
 
@@ -154,12 +158,11 @@ async def _probe(settings: Settings) -> bool:
 
     out.print("[bold]Probe[/bold]")
     rt = Runtime(settings=settings, tokens=TokenBroker(settings))
-    set_runtime(rt)
-    async with create_http_client(settings) as http:
+    try:
         if settings.auth.enabled:
             url = f"{settings.auth.authority}/v2.0/.well-known/openid-configuration"
             try:
-                response = await http.get(url, timeout=10)
+                response = await rt.http.get(url, timeout=10)
                 detail = f"GET {url} -> {response.status_code}"
                 if not response.is_success:
                     detail += f": {problem_text(response.text) or response.text[:300]}"
@@ -173,24 +176,18 @@ async def _probe(settings: Settings) -> bool:
             except Exception as exc:
                 result(False, "client credentials", str(exc))
 
+        if settings.catalog.enabled:
+            catalog = Catalog(rt)
+            await catalog.refresh()  # logs the cause when it fails
+            status = catalog.status()
+            detail = f"GET {catalog.url} -> version {status['version']}, {status['tools']} tools"
+            result(status["state"] == "ok", "catalog", detail)
+
         for name, cfg in sorted(settings.backends.items()):
-            client = BackendClient(name, cfg, rt)
-            headers: dict[str, str] = {}
-            if cfg.auth in ("app", "api_key"):
-                try:
-                    headers = await client.auth_headers()
-                except Exception as exc:
-                    result(False, f"backend {name} token", str(exc))
-            url = client.url(cfg.probe_path)
-            try:
-                response = await http.get(url, headers=headers, timeout=cfg.timeout_seconds)
-                # Any HTTP answer proves DNS, TLS and routing; 401 is expected for obo without a user.
-                result(
-                    True, f"backend {name}", f"GET {url} -> {response.status_code} {response.reason_phrase}"
-                )
-            except httpx2.HTTPError as exc:
-                result(False, f"backend {name}", f"GET {url}: {root_cause(exc)}")
-    await rt.aclose()
+            for step in await run_checks(BackendClient(name, cfg, rt), rt.http, signed_in=False):
+                result(step.ok, f"backend {name} {step.step}", step.detail)
+    finally:
+        await rt.aclose()
     return failed
 
 

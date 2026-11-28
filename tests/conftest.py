@@ -60,16 +60,11 @@ def settings_for(**overrides: Any) -> Settings:
     data: dict[str, Any] = {
         "auth": {"enabled": False},
         "logging": {"level": "DEBUG", "payloads": True},
-        "features": {
-            "orders": True,
-            "assistant": True,
-            "contacts": True,
-            "insights": True,
-            "diagnostics": True,
-        },
+        # Every feature on, the samples that are off in config.yaml too, so they keep working.
+        "features": {"orders": True, "assistant": True, "diagnostics": True},
         "backends": {
             name: {"base_url": "http://mock", "auth": "none", "endpoints": _shipped_endpoints(name)}
-            for name in ("orders", "assistant", "contacts", "insights")
+            for name in ("orders", "assistant")
         },
     }
     for key, value in overrides.items():

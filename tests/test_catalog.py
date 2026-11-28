@@ -27,8 +27,6 @@ CODE_TOOLS = {
     "orders_search",
     "assistant_ask",
     "assistant_chat",
-    "contacts_search",
-    "insights_get",
     "diagnostics_whoami",
     "diagnostics_check_backend",
 }
@@ -304,6 +302,14 @@ async def test_backend_looks_in_the_catalog_first(api: CatalogAPI) -> None:
     assert backend("orders").cfg.base_url == "http://orders-from-catalog"
     assert backend("assistant").cfg.base_url == "http://mock"  # not in the catalog: config.yaml's
     assert backend("products").cfg.base_url == "http://localhost:9000"  # only in the catalog
+
+
+async def test_diagnostics_checks_a_catalog_backend(catalog_server: FastMCP) -> None:
+    async with Client(catalog_server) as client:
+        result = await client.call_tool("diagnostics_check_backend", {"name": "products"})
+    assert result.structured_content is not None
+    assert result.structured_content["ok"] is True
+    assert result.structured_content["steps"][0]["detail"].startswith("http://localhost:9000 auth=none")
 
 
 async def test_catalog_off_is_todays_server() -> None:

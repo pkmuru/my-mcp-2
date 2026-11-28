@@ -3,7 +3,8 @@
     uv run dev/mock_backend.py                 # http://localhost:9000
     uv run dev/mock_backend.py --require-auth  # 401 without a bearer token (to test obo/app/passthrough)
 
-Endpoints (the shapes the features/ modules expect):
+Endpoints of the Python samples (features/orders.py, features/assistant.py), and of the STAAT
+catalog records (sql/seed_catalog_staat.sql of agent-workspace-api points their backends here):
     GET  /                  health
     GET  /orders            ?customer=&status=&top=  (backend field names: id, state, customerName, ...)
     GET  /orders/{id}       one order, or 404 problem+json
@@ -18,9 +19,9 @@ Used only by catalog tools (tests/data/catalog.example.json), and the catalog it
     GET  /api/catalog/published     the example catalog file with an ETag; 304 on If-None-Match.
                                     Read on every request: edit the file and the server picks it up.
 
-The /api endpoints stand in for the STAAT Assist Lookup Service (app-lookup-api). Try
-`contacts_search last_name=gavinski` (two clients to choose from), then `insights_get` with one of
-their client ids; 600112233 has no insight document.
+The two lookup endpoints stand in for the STAAT Assist Lookup Service (app-lookup-api). With the
+seeded catalog, try `contacts_search last_name=gavinski` (two clients to choose from), then
+`insights_get` with one of their client ids and format=markdown; 600112233 has no insight document.
 """
 
 import argparse

@@ -9,7 +9,7 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "anyio>=4.16.0",
-    "fastmcp>=4.2,<5",
+    "fastmcp>=4.2,<4.3",  # minor releases remove deprecated APIs: upgrade on purpose, run the tests
     "httpx2>=2.16.2",
     "jmespath>=1.0.1",
     "msal>=1.39.0",
@@ -73,6 +73,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]  # "…" and "→" in messages and docs 
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]  # tests use assert, and fake passwords and tokens
+"scripts/**" = ["S603", "S607", "T201"]  # build scripts run uv and print their progress
 
 [tool.ty.src]
 include = ["src", "tests", "dev"]

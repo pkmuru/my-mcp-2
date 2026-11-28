@@ -1,12 +1,14 @@
-"""Assembling the server: auth, middleware, features, catalog, health route, HTTP app."""
+"""Assembling the server: auth, middleware, features, catalog, skills, health route, HTTP app."""
 
 import warnings
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 
 import httpx2
 import structlog
 from fastmcp import FastMCP
+from fastmcp.skills.provider import SkillsDirectoryProvider
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
@@ -25,6 +27,9 @@ from .logs import setup_logging
 from .settings import Settings, load_settings
 
 log = structlog.get_logger("staat_mcp")
+
+# One folder per skill, each with a SKILL.md: served as skill://<folder>/SKILL.md.
+SKILLS_DIR = Path(__file__).parent / "skills"
 
 
 class ConfigError(RuntimeError):
@@ -69,9 +74,12 @@ def build_server(
         # ToolError messages (backend errors, token errors) always reach it.
         mask_error_details=not settings.logging.debug,
     )
+    # request_id, tool and user on every log line of a tool call; logs each call and its outcome.
     mcp.add_middleware(RequestContextMiddleware(settings))
     features = mount_features(mcp, settings)
     mcp.instructions = describe(settings.server.instructions, features)
+    # Workflows that span several tools, read by the agent when it needs them (src/staat_mcp/skills/).
+    mcp.add_provider(SkillsDirectoryProvider(SKILLS_DIR))
     if catalog is not None:
         mcp.add_provider(CatalogProvider(catalog, mcp))  # after the features: their tools win a clash
         mcp.custom_route("/catalog/test", methods=["POST"])(catalog_test)
