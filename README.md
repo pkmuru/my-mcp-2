@@ -262,6 +262,7 @@ time it lists the tools. One record is one tool is one backend call
 
 | Field | What it does |
 |---|---|
+| `not_for` | Optional: when the agent must not use the tool, one case per line. MCP has no field for this, so it is added to the description in `tools/list`: the description, a blank line, `Do not use this tool for:`, then `not_for` as written |
 | `path` | `{name}` is filled from the argument of that name, percent-encoded into one segment |
 | `query`, `body`, `headers` | Templates. `"${args.x}"` as the whole value is the argument with its type; inside a longer string it is interpolated as text. Values that end up null or empty are dropped. `query: null` and `headers: null` are the same as `{}` |
 | `mode: sse`, `sse` | `decoder`: `typed` (default), `text` (with optional `text_field`) or `array`; `progress`: `none`, `text` (decoded pieces) or `raw` (the backend's events unchanged). `text`/`typed` return `{answer, followups}`, `array` the list of `{event, data}` |
