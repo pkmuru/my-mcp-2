@@ -31,6 +31,20 @@ def tool_spec(**fields: Any) -> ToolSpec:
     )
 
 
+def test_not_for_goes_under_the_description_the_agent_reads() -> None:
+    # agent-workspace-ui's "What the agent sees" is tested with the same strings.
+    assert tool_spec().agent_description == "Get a thing."
+    assert tool_spec(not_for=" \n ").agent_description == "Get a thing."
+    spec = tool_spec(not_for="  Listing things: use things_list instead.\nDeleting a thing.\n")
+    assert spec.agent_description == (
+        "Get a thing.\n\n"
+        "Do not use this tool for:\n"
+        "Listing things: use things_list instead.\n"
+        "Deleting a thing."
+    )
+    assert spec.description == "Get a thing."  # the record itself is unchanged
+
+
 # --- the contract ------------------------------------------------------------------------------
 
 

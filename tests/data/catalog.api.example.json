@@ -62,6 +62,7 @@
       "name": "get",
       "group": "orders",
       "description": "Get one order by its id: status, amount and the customer.",
+      "not_for": "Listing or searching orders: ask the assistant instead.\nChanging or cancelling an order.",
       "annotations": {"readOnlyHint": true},
       "enabled": true,
       "input_schema": {

@@ -205,6 +205,22 @@ async def test_catalog_tools_are_listed_next_to_the_code_tools(catalog_server: F
     assert product.annotations.read_only_hint is True
 
 
+async def test_the_listed_description_carries_the_not_for_section(api: CatalogAPI) -> None:
+    payload = example()
+    product = next(tool for tool in payload["tools"] if tool["group"] == "products")
+    product["not_for"] = "Market news: use market_briefing instead."
+    api.payload = payload
+    async with Client(build_server(catalog_settings(), transport=api)) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+    description = tools["products_get"].description
+    assert description is not None
+    assert description.startswith(product["description"])
+    assert description.endswith("\n\nDo not use this tool for:\nMarket news: use market_briefing instead.")
+    # A tool without one keeps its description as it is.
+    briefing = next(tool for tool in payload["tools"] if tool["name"] == "briefing")
+    assert tools["market_briefing"].description == briefing["description"]
+
+
 async def test_rest_tool_end_to_end(catalog_server: FastMCP) -> None:
     async with Client(catalog_server) as client:
         result = await client.call_tool("products_get", {"sku": "A-100", "currency": "EUR"})
