@@ -61,8 +61,7 @@
     {
       "name": "get",
       "group": "orders",
-      "description": "Get one order by its id: status, amount and the customer.",
-      "not_for": "Listing or searching orders: ask the assistant instead.\nChanging or cancelling an order.",
+      "description": "Get one order by its id.\n\nUse this tool when:\nThe user names an order id, such as A-1001.\n\nDo not use this tool for:\nListing or searching orders: ask the assistant instead.\nChanging or cancelling an order.\n\nReturns:\nThe order's status, amount and customer.",
       "annotations": {"readOnlyHint": true},
       "enabled": true,
       "input_schema": {

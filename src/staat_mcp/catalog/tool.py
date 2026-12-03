@@ -118,7 +118,7 @@ class DeclarativeTool(Tool):
     def from_spec(cls, spec: ToolSpec) -> Self:
         return cls(
             name=spec.tool_name,
-            description=spec.agent_description,  # with the "Not for" section, if any
+            description=spec.description,  # the API wrote it for the agent: nothing is added here
             parameters=spec.input_schema,
             annotations=spec.annotations,
             tags={"catalog", spec.group},

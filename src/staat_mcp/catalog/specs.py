@@ -7,6 +7,9 @@ is the shared example both projects test against.
     BackendSpec  a backend: BackendFields of config.yaml plus a name, an on/off flag and the API
                  key by reference (`api_key_ref`, a name under `secrets:` in this server's settings)
     ToolSpec     one tool = one backend call, exposed to the agent as <group>_<name>
+                 (ServedTool in the API). Its `description` is the finished text the agent
+                 reads: the API joins "when to use", "not for" and the other sections an author
+                 writes into it, and this server adds nothing.
 
 Templates (query, body, headers, error messages) use "${args.<name>}":
     "${args.limit}"              the whole value: replaced by the argument, keeping its type
@@ -30,9 +33,6 @@ ToolPart = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]
 BackendName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]*$")]
 
 PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
-# Starts a tool's "Not for" section in the description the agent reads (ToolSpec.agent_description).
-# agent-workspace-ui's "What the agent sees" uses the same text: change both together.
-NOT_FOR_HEADING = "Do not use this tool for:"
 _WHOLE = re.compile(r"^\$\{args\.([A-Za-z_][A-Za-z0-9_]*)\}$")
 _ARG = re.compile(r"\$\{args\.([A-Za-z_][A-Za-z0-9_]*)\}")
 _EMPTY: tuple[Any, ...] = (None, "", [], {})
@@ -80,8 +80,7 @@ class ErrorRule(_Spec):
 class ToolSpec(_Spec):
     name: ToolPart
     group: ToolPart
-    description: str = Field(min_length=1)
-    not_for: str = ""  # when the agent must not use the tool, one case per line; see agent_description
+    description: str = Field(min_length=1)  # as the agent reads it: listed unchanged
     annotations: Annotations | None = None
     enabled: bool = True
     input_schema: dict[str, Any] = {"type": "object", "properties": {}}
@@ -99,16 +98,6 @@ class ToolSpec(_Spec):
     @property
     def tool_name(self) -> str:
         return f"{self.group}_{self.name}"
-
-    @property
-    def agent_description(self) -> str:
-        """The description in tools/list. A model picks tools by name, description and input schema
-        only, and MCP has no field for "when not to use", so the "Not for" section goes in here:
-        the description, a blank line, NOT_FOR_HEADING, then `not_for` as written."""
-        not_for = self.not_for.strip()
-        if not not_for:
-            return self.description
-        return f"{self.description}\n\n{NOT_FOR_HEADING}\n{not_for}"
 
     @property
     def path_params(self) -> list[str]:

@@ -90,12 +90,15 @@ only. FastMCP does not pass a mounted server's `instructions` to the client, so
   `secrets:` in this server's configuration.
 - **Contract.** `tests/data/catalog.example.json` is the shared example both projects test
   against; `tests/data/catalog.api.example.json` is a copy of the API's own example.
-- **"Not for" goes into the description.** A model chooses tools by name, description and input
-  schema only; annotations are hints for the client. So a record's `not_for` is joined into the
-  listed description (`ToolSpec.agent_description`) under `Do not use this tool for:`.
-  agent-workspace-ui's "What the agent sees" uses the same rule. The API leaves `not_for` out of
-  the feed when it is empty, so a server that predates the field skips only the records that
-  have one.
+- **The description arrives finished.** A model chooses tools by name, description and input
+  schema only; annotations are hints for the client. In agent-workspace-api an author writes
+  "use when", "not for", "prerequisites" and "returns" as fields of their own, and the API joins
+  them into the description before it serves the tool (`ToolSpec.served()` there). This server
+  lists the description it gets and adds nothing, so there is one place where that rule lives.
+  The API also keeps what only people need (data sensitivity, action type) and does not send it.
+- **Order of releases.** This server refuses a record with a field it does not know and skips
+  it. It no longer knows `not_for`, so release it after the API that stopped sending `not_for`.
+  A field the API adds only for its authors never reaches this server and needs no release here.
 - **Agents are not notified.** See [Stateless operation](#stateless-operation-and-scaling).
 
 `POST /catalog/test` runs a draft record once, as the caller, and answers with a trace. A draft can

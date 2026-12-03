@@ -31,18 +31,12 @@ def tool_spec(**fields: Any) -> ToolSpec:
     )
 
 
-def test_not_for_goes_under_the_description_the_agent_reads() -> None:
-    # agent-workspace-ui's "What the agent sees" is tested with the same strings.
-    assert tool_spec().agent_description == "Get a thing."
-    assert tool_spec(not_for=" \n ").agent_description == "Get a thing."
-    spec = tool_spec(not_for="  Listing things: use things_list instead.\nDeleting a thing.\n")
-    assert spec.agent_description == (
-        "Get a thing.\n\n"
-        "Do not use this tool for:\n"
-        "Listing things: use things_list instead.\n"
-        "Deleting a thing."
-    )
-    assert spec.description == "Get a thing."  # the record itself is unchanged
+@pytest.mark.parametrize("field", ["not_for", "use_when", "prerequisites", "output", "action_type"])
+def test_a_field_only_an_author_writes_is_not_part_of_a_served_tool(field: str) -> None:
+    """The API stores those and joins them into `description` before it serves the tool. A record
+    that still carries one is not what this server runs, so it is refused (and skipped)."""
+    with pytest.raises(ValidationError, match=field):
+        tool_spec(**{field: "READ"})
 
 
 # --- the contract ------------------------------------------------------------------------------
