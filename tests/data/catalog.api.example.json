@@ -84,7 +84,17 @@
       "errors": [
         {"status": 404, "contains": null, "message": "There is no order with this id."},
         {"status": 400, "contains": "invalid id", "message": "Order ids look like A-1001."}
-      ]
+      ],
+      "app": "order_card"
+    }
+  ],
+  "apps": [
+    {
+      "name": "order_card",
+      "title": "Order",
+      "description": "One order: its status, amount and customer.",
+      "html_url": "https://apps.example.com/order_card/index.html",
+      "enabled": true
     }
   ]
 }

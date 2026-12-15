@@ -1,7 +1,8 @@
 """Catalog tools: a ToolSpec run as an MCP tool.
 
 CatalogProvider   lists the current snapshot's enabled tools next to the code tools
-                  (features/*.py); a code tool keeps its name, the catalog tool is skipped
+                  (features/*.py); a code tool keeps its name, the catalog tool is skipped.
+                  A tool whose app is served carries `_meta.ui.resourceUri` (apps.py)
 DeclarativeTool   one ToolSpec: render the templates, call the backend through BackendClient
                   (auth, OBO, x-request-id, logging, error text as for code tools), apply the
                   spec's `errors` rules, then `select`
@@ -26,6 +27,7 @@ from pydantic.json_schema import SkipJsonSchema
 from ..core import sse
 from ..core.backend import BackendClient, backend
 from ..core.errors import BackendError
+from .apps import app_uri
 from .snapshot import Catalog, Snapshot
 from .specs import SseSpec, ToolSpec, render, render_headers
 
@@ -115,13 +117,15 @@ class DeclarativeTool(Tool):
     spec: Annotated[SkipJsonSchema[ToolSpec], Field(exclude=True)]
 
     @classmethod
-    def from_spec(cls, spec: ToolSpec) -> Self:
+    def from_spec(cls, spec: ToolSpec, app_uri: str | None = None) -> Self:
+        """app_uri: the resource of the app that shows the result (apps.py), when it is served."""
         return cls(
             name=spec.tool_name,
             description=spec.description,  # the API wrote it for the agent: nothing is added here
             parameters=spec.input_schema,
             annotations=spec.annotations,
             tags={"catalog", spec.group},
+            meta={"ui": {"resourceUri": app_uri}} if app_uri else None,
             spec=spec,
         )
 
@@ -164,7 +168,8 @@ class CatalogProvider(Provider):
                 if name in code_tools:
                     log.warning("catalog tool skipped: a code tool has this name", tool=name)
                     continue
-                tools[name] = DeclarativeTool.from_spec(spec)
+                served_app = spec.app is not None and spec.app in snapshot.apps
+                tools[name] = DeclarativeTool.from_spec(spec, app_uri(spec.app) if served_app else None)
             self._built = (snapshot, tools)
         return self._built[1]
 

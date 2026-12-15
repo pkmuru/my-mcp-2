@@ -51,7 +51,8 @@
       "select": "{sku: sku, name: title, price: price.amount, currency: price.currency, in_stock: stock.available}",
       "errors": [
         {"status": 404, "message": "There is no product ${args.sku}. Check the article number with the user."}
-      ]
+      ],
+      "app": "product_card"
     },
     {
       "name": "briefing",
@@ -76,6 +77,15 @@
       "errors": [
         {"status": 429, "message": "Too many briefings are being written right now; try again in a minute."}
       ]
+    }
+  ],
+  "apps": [
+    {
+      "name": "product_card",
+      "title": "Product card",
+      "description": "One product: name, price and stock.",
+      "html_url": "http://localhost:5174/product_card/index.html",
+      "enabled": true
     }
   ]
 }

@@ -32,17 +32,25 @@ CODE_TOOLS = {
 }
 
 
+PAGE = '<!doctype html><title>Product card</title><script type="module" src="http://localhost:5174/assets/p.js"></script>'
+
+
 class CatalogAPI(httpx2.AsyncBaseTransport):
-    """GET /api/catalog/published answers `payload` (ETag = its version); everything else goes to
-    dev/mock_backend.py. `down` makes the catalog unreachable."""
+    """GET /api/catalog/published answers `payload` (ETag = its version), the example app's page is
+    PAGE, everything else goes to dev/mock_backend.py. `down` makes the catalog unreachable,
+    `pages_down` the page."""
 
     def __init__(self, payload: dict[str, Any]):
         self.payload = payload
         self.down = False
+        self.pages_down = False
         self.requests: list[httpx2.Request] = []
         self._backends = httpx2.ASGITransport(app=mock_backend.app)
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/product_card/index.html":
+            self.requests.append(request)
+            return httpx2.Response(503 if self.pages_down else 200, text=PAGE)
         if request.url.path != PUBLISHED_PATH:
             return await self._backends.handle_async_request(request)
         self.requests.append(request)
@@ -333,6 +341,70 @@ async def test_catalog_off_is_todays_server() -> None:
     async with http_client(server) as http:
         assert (await http.post("/catalog/test", json={})).status_code == 404
         assert "catalog" not in (await http.get("/health")).json()
+
+
+# --- apps (MCP Apps) ---------------------------------------------------------------------------
+
+APP_URI = "ui://staat/product_card"
+
+
+async def test_a_tool_names_its_app_and_the_app_is_a_ui_resource(catalog_server: FastMCP) -> None:
+    async with Client(catalog_server) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        resources = {str(resource.uri): resource for resource in await client.list_resources()}
+        contents = await client.read_resource(APP_URI)
+
+    assert (tools["products_get"].meta or {})["ui"] == {"resourceUri": APP_URI}
+    assert "ui" not in (tools["market_briefing"].meta or {})
+
+    app = resources[APP_URI]
+    assert (app.name, app.title) == ("product_card", "Product card")
+    assert app.description == "One product: name, price and stock."
+    assert app.mime_type == "text/html;profile=mcp-app"
+    csp = {"csp": {"resourceDomains": ["http://localhost:5174"]}}
+    assert (app.meta or {})["ui"] == csp
+
+    # The host reads the HTML and its CSP from the content (resources/read).
+    [page] = contents
+    assert page.text == PAGE  # type: ignore[union-attr]
+    assert page.mime_type == "text/html;profile=mcp-app"
+    assert (page.meta or {})["ui"] == csp
+
+
+async def test_an_app_page_is_kept_and_served_from_the_last_good_copy(
+    api: CatalogAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr("staat_mcp.catalog.apps.time.monotonic", lambda: now[0])
+    async with Client(build_server(catalog_settings(), transport=api)) as client:
+        await client.read_resource(APP_URI)
+        await client.read_resource(APP_URI)
+        fetched = [request for request in api.requests if request.url.path == "/product_card/index.html"]
+        assert len(fetched) == 1  # kept for catalog.refresh_seconds (10)
+        assert "authorization" not in fetched[0].headers
+
+        api.pages_down = True
+        now[0] += 11
+        with capture_logs() as logs:
+            [page] = await client.read_resource(APP_URI)
+        assert page.text == PAGE  # type: ignore[union-attr]
+        assert any(entry["event"] == "app page not refreshed; serving the last good copy" for entry in logs)
+
+
+async def test_an_app_page_that_never_loaded_is_an_error(api: CatalogAPI) -> None:
+    api.pages_down = True
+    async with Client(build_server(catalog_settings(), transport=api)) as client:
+        with pytest.raises(Exception, match=r"cannot be loaded from http://localhost:5174/product_card/"):
+            await client.read_resource(APP_URI)
+
+
+async def test_a_tool_whose_app_is_not_served_has_no_ui(api: CatalogAPI) -> None:
+    api.payload["apps"][0]["enabled"] = False
+    async with Client(build_server(catalog_settings(), transport=api)) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        resources = [str(resource.uri) for resource in await client.list_resources()]
+    assert "ui" not in (tools["products_get"].meta or {})
+    assert APP_URI not in resources
 
 
 # --- POST /catalog/test and /health ------------------------------------------------------------

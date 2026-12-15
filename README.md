@@ -268,7 +268,13 @@ time it lists the tools. One record is one tool is one backend call
 | `mode: sse`, `sse` | `decoder`: `typed` (default), `text` (with optional `text_field`) or `array`; `progress`: `none`, `text` (decoded pieces) or `raw` (the backend's events unchanged). `text`/`typed` return `{answer, followups}`, `array` the list of `{event, data}` |
 | `select` | Optional JMESPath applied to the answer; without it the backend's JSON is returned as is |
 | `errors` | `{status, contains?, message}`: a matching backend error becomes `message` (a template) for the agent |
+| `app` | Optional: the name of a catalog app. A host that supports [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) shows the tool's result in that app's page (`_meta.ui.resourceUri: ui://staat/<app>`) |
 
+- **Apps** are catalog records too: `{name, title, description, html_url, enabled}`, one page that
+  agent-workspace-ui's `staat-mcp-apps` builds. Each is served as the resource `ui://staat/<name>`
+  (mime type `text/html;profile=mcp-app`): the HTML is fetched from `html_url` without a token and
+  kept for `catalog.refresh_seconds`; its CSP allows the page's own origin, where its scripts,
+  styles and fonts come from. A tool whose app is not served is still served, without it.
 - **Backends** can be catalog records too: the fields of `backends:` plus `name` and `enabled`,
   with `api_key_ref` (a name under `secrets:`) instead of `api_key`.
 - **A Python tool keeps its name.** A catalog tool with the same name is skipped and logged.

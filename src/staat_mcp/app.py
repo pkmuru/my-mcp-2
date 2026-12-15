@@ -16,6 +16,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from . import __version__
+from .catalog.apps import CatalogAppsProvider
 from .catalog.snapshot import Catalog
 from .catalog.test_route import catalog_test
 from .catalog.tool import CatalogProvider
@@ -82,6 +83,7 @@ def build_server(
     mcp.add_provider(SkillsDirectoryProvider(SKILLS_DIR))
     if catalog is not None:
         mcp.add_provider(CatalogProvider(catalog, mcp))  # after the features: their tools win a clash
+        mcp.add_provider(CatalogAppsProvider(catalog))  # no namespace: the URIs stay ui://staat/<name>
         mcp.custom_route("/catalog/test", methods=["POST"])(catalog_test)
 
     @mcp.custom_route("/health", methods=["GET"])

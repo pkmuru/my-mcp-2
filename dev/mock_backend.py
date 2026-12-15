@@ -15,6 +15,8 @@ catalog records (sql/seed_catalog_staat.sql of agent-workspace-api points their 
 
 Used only by catalog tools (tests/data/catalog.example.json), and the catalog itself:
     GET  /api/products/{sku}        ?currency=  one product, or 404 problem+json  (products_get)
+    GET  /hello                     ?name= -> {greeting, servedAt}  (hello_greet, shown in the hello
+                                    app: sql/seed_catalog_hello_app.sql of agent-workspace-api)
     POST /api/briefings/stream      {"topic", "length"} -> SSE: status, token {"delta"}..., done
     GET  /api/catalog/published     the example catalog file with an ETag; 304 on If-None-Match.
                                     Read on every request: edit the file and the server picks it up.
@@ -29,6 +31,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -316,6 +319,13 @@ async def get_product(request: Request) -> Response:
     )
 
 
+async def hello(request: Request) -> Response:
+    if denied := _unauthorized(request):
+        return denied
+    name = request.query_params.get("name", "").strip() or "there"
+    return JSONResponse({"greeting": f"Hello, {name}!", "servedAt": datetime.now(UTC).isoformat()})
+
+
 async def briefing_stream(request: Request) -> Response:
     """A token stream in another dialect than /chat: named events, the text in "delta"."""
     if denied := _unauthorized(request):
@@ -375,6 +385,7 @@ app = Starlette(
         Route("/api/contact-lookup/search", search_contacts, methods=["POST"]),
         Route("/api/insight-documents-lookup", insight_document, methods=["POST"]),
         Route("/api/products/{sku}", get_product),
+        Route("/hello", hello),
         Route("/api/briefings/stream", briefing_stream, methods=["POST"]),
         Route("/api/catalog/published", published_catalog),
         Route("/echo/{path:path}", echo, methods=["GET", "POST", "PUT", "PATCH", "DELETE"]),

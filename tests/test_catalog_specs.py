@@ -56,6 +56,35 @@ def test_example_catalog_loads_completely() -> None:
     assert {tool.mode for tool in snapshot.tools.values()} == {"rest", "sse"}
     # The API key is resolved from this server's secrets, never carried by the catalog.
     assert snapshot.backends["briefings"].api_key.get_secret_value() == "k3y"
+    assert set(snapshot.apps) == {"product_card"}
+    assert snapshot.tools["products_get"].app == "product_card"
+    assert snapshot.apps["product_card"].origin == "http://localhost:5174"
+
+
+def test_apps_are_skipped_when_invalid_or_disabled_and_optional() -> None:
+    payload = example()
+    page = "https://apps.example/x/index.html"
+    payload["apps"] += [
+        {"name": "relative", "title": "Relative", "html_url": "/x/index.html"},
+        {"name": "off", "title": "Off", "html_url": page, "enabled": False},
+        {"name": "extra", "title": "Extra", "html_url": page, "csp": {}},  # a field this server does not know
+    ]
+    with capture_logs() as logs:
+        snapshot = build_snapshot(payload, settings_for(secrets={"briefings_api_key": "k3y"}))
+    assert set(snapshot.apps) == {"product_card"}
+    skipped = {entry["app"] for entry in logs if entry["event"] == "catalog app skipped: invalid"}
+    assert skipped == {"relative", "extra"}
+
+    # A catalog published before the API had apps, and a tool whose app is not served.
+    payload = example()
+    del payload["apps"]
+    with capture_logs() as logs:
+        snapshot = build_snapshot(payload, settings_for(secrets={"briefings_api_key": "k3y"}))
+    assert snapshot.apps == {}
+    assert "products_get" in snapshot.tools  # still served, without its app
+    warning = next(entry for entry in logs if entry["log_level"] == "warning")
+    assert warning["event"].startswith("catalog tool served without its app")
+    assert (warning["tool"], warning["app"]) == ("products_get", "product_card")
 
 
 API_EXAMPLE_FILE = ROOT / "tests" / "data" / "catalog.api.example.json"

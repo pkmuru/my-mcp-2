@@ -1,4 +1,4 @@
-"""The catalog's two records, as this server reads them from GET /api/catalog/published.
+"""The catalog's records, as this server reads them from GET /api/catalog/published.
 
 agent-workspace-api owns the contract (and validates on publish); these are read-side copies, so a
 record this server cannot use is skipped instead of breaking the rest. tests/data/catalog.example.json
@@ -9,7 +9,9 @@ is the shared example both projects test against.
     ToolSpec     one tool = one backend call, exposed to the agent as <group>_<name>
                  (ServedTool in the API). Its `description` is the finished text the agent
                  reads: the API joins "when to use", "not for" and the other sections an author
-                 writes into it, and this server adds nothing.
+                 writes into it, and this server adds nothing. `app` names the AppSpec a host
+                 shows the tool's result in.
+    AppSpec      an MCP app: a page staat-mcp-apps builds, served as the resource ui://staat/<name>
 
 Templates (query, body, headers, error messages) use "${args.<name>}":
     "${args.limit}"              the whole value: replaced by the argument, keeping its type
@@ -21,6 +23,7 @@ Path placeholders "{name}" are filled from the arguments of the same name, perce
 import json
 import re
 from typing import Annotated, Any, Literal, Self
+from urllib.parse import urlsplit
 
 import jmespath
 from jmespath.exceptions import JMESPathError
@@ -94,6 +97,7 @@ class ToolSpec(_Spec):
     headers: dict[str, Any] = {}
     select: str | None = None  # JMESPath applied to the backend's answer; None returns it as is
     errors: list[ErrorRule] = []
+    app: ToolPart | None = None  # the AppSpec that shows the result; None: the result is text only
 
     @property
     def tool_name(self) -> str:
@@ -141,6 +145,30 @@ class ToolSpec(_Spec):
         if self.mode == "sse" and self.sse is None:
             self.sse = SseSpec()
         return self
+
+
+class AppSpec(_Spec):
+    """An MCP app: the page a host shows a tool's result in (catalog/apps.py serves it)."""
+
+    name: ToolPart
+    title: str = Field(min_length=1)
+    description: str = ""
+    html_url: str  # the built page, e.g. https://<apps host>/hello/index.html; fetched without a token
+    enabled: bool = True
+
+    @field_validator("html_url")
+    @classmethod
+    def _absolute_http_url(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError("must be an absolute http(s) URL")
+        return value
+
+    @property
+    def origin(self) -> str:
+        """Where the page's scripts, styles and fonts come from: its CSP allows it."""
+        parts = urlsplit(self.html_url)
+        return f"{parts.scheme}://{parts.netloc}"
 
 
 # --- templates ---------------------------------------------------------------------------------
