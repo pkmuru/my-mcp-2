@@ -27,7 +27,7 @@ from pydantic import ValidationError
 from ..core.backend import root_cause
 from ..core.runtime import Runtime
 from ..settings import BackendSettings, Settings
-from .specs import AppSpec, BackendSpec, ToolSpec
+from .specs import AppSpec, BackendSpec, ContextSpec, ToolSpec
 
 log = structlog.get_logger(__name__)
 
@@ -40,13 +40,15 @@ State = Literal["starting", "ok", "unavailable"]
 @dataclass(frozen=True)
 class Snapshot:
     """One published version of the catalog. Backends are enabled only and have their keys resolved;
-    tools are by agent-facing name (<group>_<name>), enabled or not; apps are enabled only."""
+    tools are by agent-facing name (<group>_<name>), enabled or not; apps are enabled only; context
+    variables are by name."""
 
     version: str | None = None
     etag: str | None = None
     backends: Mapping[str, BackendSettings] = field(default_factory=lambda: MappingProxyType({}))
     tools: Mapping[str, ToolSpec] = field(default_factory=lambda: MappingProxyType({}))
     apps: Mapping[str, AppSpec] = field(default_factory=lambda: MappingProxyType({}))
+    context: Mapping[str, ContextSpec] = field(default_factory=lambda: MappingProxyType({}))
 
 
 def _problems(exc: ValidationError) -> list[str]:
@@ -93,6 +95,18 @@ def build_snapshot(payload: Any, settings: Settings, etag: str | None = None) ->
         if app.enabled:
             apps[app.name] = app
 
+    # A catalog published before the API had context variables has no "context".
+    context: dict[str, ContextSpec] = {}
+    for raw in payload.get("context") or []:
+        try:
+            variable = ContextSpec.model_validate(raw)
+        except ValidationError as exc:
+            log.error(
+                "catalog context variable skipped: invalid", context=_name(raw), problems=_problems(exc)
+            )
+            continue
+        context[variable.name] = variable
+
     tools: dict[str, ToolSpec] = {}
     for raw in payload.get("tools") or []:
         try:
@@ -110,6 +124,14 @@ def build_snapshot(payload: Any, settings: Settings, etag: str | None = None) ->
                 backend=tool.backend,
             )
             continue
+        if unknown := sorted(tool.context_names - set(context)):
+            # Served anyway, it would call its backend without the user's GPN or email.
+            log.error(
+                "catalog tool skipped: it names context variables the catalog does not publish",
+                tool=tool.tool_name,
+                context=unknown,
+            )
+            continue
         if tool.app is not None and tool.app not in apps:
             log.warning(
                 "catalog tool served without its app: the app is not published or enabled",
@@ -124,6 +146,7 @@ def build_snapshot(payload: Any, settings: Settings, etag: str | None = None) ->
         backends=MappingProxyType(backends),
         tools=MappingProxyType(tools),
         apps=MappingProxyType(apps),
+        context=MappingProxyType(context),
     )
 
 
@@ -195,6 +218,7 @@ class Catalog:
             backends=sorted(snapshot.backends),
             tools=sorted(name for name, tool in snapshot.tools.items() if tool.enabled),
             apps=sorted(snapshot.apps),
+            context=sorted(snapshot.context),
             ms=ms,
         )
         return True

@@ -10,8 +10,8 @@ from pydantic import SecretStr, ValidationError
 from structlog.testing import capture_logs
 
 from staat_mcp.catalog.snapshot import build_snapshot
-from staat_mcp.catalog.specs import BackendSpec, ToolSpec, render, render_headers
-from staat_mcp.catalog.tool import execute
+from staat_mcp.catalog.specs import BackendSpec, ContextSpec, ToolSpec, render, render_headers
+from staat_mcp.catalog.tool import context_values, execute
 from staat_mcp.core.backend import backend
 from staat_mcp.core.errors import BackendError
 from staat_mcp.core.runtime import Runtime, set_runtime
@@ -59,6 +59,8 @@ def test_example_catalog_loads_completely() -> None:
     assert set(snapshot.apps) == {"product_card"}
     assert snapshot.tools["products_get"].app == "product_card"
     assert snapshot.apps["product_card"].origin == "http://localhost:5174"
+    assert set(snapshot.context) == {"user_gpn", "user_email"}
+    assert snapshot.tools["market_briefing"].context_names == {"user_email"}
 
 
 def test_apps_are_skipped_when_invalid_or_disabled_and_optional() -> None:
@@ -85,6 +87,34 @@ def test_apps_are_skipped_when_invalid_or_disabled_and_optional() -> None:
     warning = next(entry for entry in logs if entry["log_level"] == "warning")
     assert warning["event"].startswith("catalog tool served without its app")
     assert (warning["tool"], warning["app"]) == ("products_get", "product_card")
+
+
+def test_context_variables_are_skipped_when_invalid_and_optional() -> None:
+    payload = example()
+    payload["context"] += [
+        {"name": "no_claims", "claims": []},
+        {"name": "bad name", "claims": ["x"]},
+    ]
+    with capture_logs() as logs:
+        snapshot = build_snapshot(payload, settings_for(secrets={"briefings_api_key": "k3y"}))
+    assert set(snapshot.context) == {"user_gpn", "user_email"}
+    skipped = {
+        entry["context"] for entry in logs if entry["event"] == "catalog context variable skipped: invalid"
+    }
+    assert skipped == {"no_claims", "bad name"}
+
+    # A catalog without the variable a tool names (published before the API had context variables,
+    # or with a context record this server cannot read): the tool is skipped, not served without
+    # the user's identity. The others still load.
+    payload = example()
+    del payload["context"]
+    with capture_logs() as logs:
+        snapshot = build_snapshot(payload, settings_for(secrets={"briefings_api_key": "k3y"}))
+    assert snapshot.context == {}
+    assert set(snapshot.tools) == {"products_get"}
+    error = next(entry for entry in logs if entry["log_level"] == "error")
+    assert error["event"].startswith("catalog tool skipped: it names context variables")
+    assert (error["tool"], error["context"]) == ("market_briefing", ["user_email"])
 
 
 API_EXAMPLE_FILE = ROOT / "tests" / "data" / "catalog.api.example.json"
@@ -194,6 +224,50 @@ def test_headers_are_text() -> None:
     assert render_headers({"X-Top": "${args.n}", "X-Gone": "${args.no}"}, {"n": 5}) == {"X-Top": "5"}
 
 
+def test_context_variables_are_rendered_like_arguments() -> None:
+    context = {"user_gpn": "012323", "user_email": "jane@example.com", "user_upn": None}
+    template = {
+        "advisorGpn": "${context.user_gpn}",  # the whole value: as is, a GPN stays a string
+        "note": "for ${context.user_email} (${args.user_gpn})",
+        "upn": "${context.user_upn}",  # the token has no such claim: left out, like an empty argument
+        "other": "${context.unknown}",  # not a context variable: left out too
+    }
+    # An argument of the same name cannot stand in for the context variable.
+    assert render(template, {"user_gpn": "99999999"}, context) == {
+        "advisorGpn": "012323",
+        "note": "for jane@example.com (99999999)",
+    }
+    assert render(template, {}) == {"note": "for  ()"}  # no context (auth off): every value left out
+    headers = {"X-User": "${context.user_email}", "X-Upn": "${context.user_upn}"}
+    assert render_headers(headers, {}, context) == {"X-User": "jane@example.com"}
+
+
+def test_context_values_come_from_the_first_claim_the_token_carries() -> None:
+    claims_of = {
+        "user_gpn": ["user_gpn", "extn.gpn"],
+        "user_upn": ["upn", "preferred_username"],
+        "user_email": ["email"],
+        "group": ["groups"],
+    }
+    variables = {
+        name: ContextSpec.model_validate({"name": name, "claims": claims})
+        for name, claims in claims_of.items()
+    }
+    token = {
+        "extn.gpn": "012323",
+        "upn": "",  # empty counts as absent
+        "preferred_username": "jane@example.com",
+        "groups": ["g1", "g2"],  # a multi-valued claim: its first value
+    }
+    assert context_values(variables, token) == {
+        "user_gpn": "012323",
+        "user_upn": "jane@example.com",
+        "user_email": None,
+        "group": "g1",
+    }
+    assert context_values(variables, {}) == dict.fromkeys(variables)  # no token: nothing
+
+
 # --- one call: path, query, body, select, error rules ------------------------------------------
 
 
@@ -233,6 +307,19 @@ async def test_missing_path_argument_is_an_error_for_the_agent() -> None:
     spec = tool_spec(path="/orders/{order_id}")
     with pytest.raises(ToolError, match=r"Missing required argument\(s\): order_id"):
         await execute(spec, {}, client_for(lambda _: pytest.fail("no request expected")))
+
+
+async def test_a_header_value_that_is_not_ascii_is_a_clear_error() -> None:
+    """A header carries ASCII only: "Jürg" would fail inside the HTTP client as an unexpected error."""
+    spec = tool_spec(headers={"X-User-Name": "${context.user_name}"})
+    with capture_logs() as logs, pytest.raises(ToolError, match="cannot send"):
+        await execute(
+            spec,
+            {},
+            client_for(lambda _: pytest.fail("no request expected")),
+            context={"user_name": "Jürg Müller"},
+        )
+    assert any(entry.get("headers") == ["X-User-Name"] for entry in logs)
 
 
 async def test_select_reshapes_the_answer() -> None:

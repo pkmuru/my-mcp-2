@@ -12,11 +12,16 @@ is the shared example both projects test against.
                  writes into it, and this server adds nothing. `app` names the AppSpec a host
                  shows the tool's result in.
     AppSpec      an MCP app: a page staat-mcp-apps builds, served as the resource ui://staat/<name>
+    ContextSpec  a context variable: a value this server fills in from the caller's validated token
+                 (the first of `claims` the token carries), e.g. user_gpn. The API's
+                 catalog.context lists them; the agent never sees or sets them
 
-Templates (query, body, headers, error messages) use "${args.<name>}":
+Templates (query, body, headers, error messages) use "${args.<name>}" and "${context.<name>}":
     "${args.limit}"              the whole value: replaced by the argument, keeping its type
     "Bearer ${args.ticket}"      inside a longer string: interpolated as text
-    a value that ends up null or empty ("", [], {}) is dropped, so optional arguments can be left out
+    "${context.user_gpn}"        a context variable, by the same two rules
+    a value that ends up null or empty ("", [], {}) is dropped, so optional arguments can be left
+    out, and a claim the caller's token lacks leaves its context variable out
 Path placeholders "{name}" are filled from the arguments of the same name, percent-encoded.
 """
 
@@ -36,8 +41,9 @@ ToolPart = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]
 BackendName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]*$")]
 
 PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
-_WHOLE = re.compile(r"^\$\{args\.([A-Za-z_][A-Za-z0-9_]*)\}$")
-_ARG = re.compile(r"\$\{args\.([A-Za-z_][A-Za-z0-9_]*)\}")
+# "${args.x}" and "${context.x}": group 1 is the namespace, group 2 the name.
+_WHOLE = re.compile(r"^\$\{(args|context)\.([A-Za-z_][A-Za-z0-9_]*)\}$")
+_REFERENCE = re.compile(r"\$\{(args|context)\.([A-Za-z_][A-Za-z0-9_]*)\}")
 _EMPTY: tuple[Any, ...] = (None, "", [], {})
 
 
@@ -107,6 +113,12 @@ class ToolSpec(_Spec):
     def path_params(self) -> list[str]:
         return PLACEHOLDER.findall(self.path)
 
+    @property
+    def context_names(self) -> set[str]:
+        """The context variables its templates name ("${context.<name>}")."""
+        templates = [self.query, self.body, self.headers, *(rule.message for rule in self.errors)]
+        return {name for kind, name in _references(templates) if kind == "context"}
+
     @field_validator("query", "headers", mode="before")
     @classmethod
     def _null_is_empty(cls, value: object) -> object:
@@ -171,6 +183,15 @@ class AppSpec(_Spec):
         return f"{parts.scheme}://{parts.netloc}"
 
 
+class ContextSpec(_Spec):
+    """A context variable: "${context.<name>}" in a template is the first of `claims` that the
+    caller's validated token carries (tool.context_values). Never a tool argument."""
+
+    name: Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+    description: str = ""
+    claims: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+
+
 # --- templates ---------------------------------------------------------------------------------
 
 
@@ -178,19 +199,38 @@ def _text(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
-def render(template: Any, args: dict[str, Any]) -> Any:
-    """The template with "${args.x}" replaced from `args` and empty values dropped (module docstring)."""
+def _references(template: Any) -> list[tuple[str, str]]:
+    """Every (namespace, name) a template refers to: ("args", "limit"), ("context", "user_gpn")."""
+    if isinstance(template, str):
+        return _REFERENCE.findall(template)
+    if isinstance(template, dict):
+        return [found for value in template.values() for found in _references(value)]
+    if isinstance(template, list):
+        return [found for value in template for found in _references(value)]
+    return []
+
+
+def render(template: Any, args: dict[str, Any], context: dict[str, Any] | None = None) -> Any:
+    """The template with "${args.x}" replaced from `args`, "${context.x}" from `context` (the
+    caller's context variables) and empty values dropped (module docstring)."""
+    values = {"args": args, "context": context or {}}
+
+    def lookup(match: re.Match[str]) -> Any:
+        return values[match.group(1)].get(match.group(2))
+
     if isinstance(template, str):
         if whole := _WHOLE.match(template):
-            return args.get(whole.group(1))
-        return _ARG.sub(lambda m: "" if args.get(m.group(1)) is None else _text(args[m.group(1)]), template)
+            return lookup(whole)
+        return _REFERENCE.sub(lambda m: "" if (value := lookup(m)) is None else _text(value), template)
     if isinstance(template, dict):
-        rendered = {key: render(value, args) for key, value in template.items()}
+        rendered = {key: render(value, args, context) for key, value in template.items()}
         return {key: value for key, value in rendered.items() if value not in _EMPTY}
     if isinstance(template, list):
-        return [item for item in (render(value, args) for value in template) if item not in _EMPTY]
+        return [item for item in (render(value, args, context) for value in template) if item not in _EMPTY]
     return template
 
 
-def render_headers(template: dict[str, Any], args: dict[str, Any]) -> dict[str, str]:
-    return {name: _text(value) for name, value in render(template, args).items()}
+def render_headers(
+    template: dict[str, Any], args: dict[str, Any], context: dict[str, Any] | None = None
+) -> dict[str, str]:
+    return {name: _text(value) for name, value in render(template, args, context).items()}

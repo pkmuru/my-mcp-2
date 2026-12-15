@@ -100,6 +100,22 @@ only. FastMCP does not pass a mounted server's `instructions` to the client, so
   it. It no longer knows `not_for`, so release it after the API that stopped sending `not_for`.
   A field the API adds only for its authors never reaches this server and needs no release here.
 - **Agents are not notified.** See [Stateless operation](#stateless-operation-and-scaling).
+- **Apps (MCP Apps).** A catalog app is a page that agent-workspace-ui's `staat-mcp-apps` builds
+  and hosts on its own origin. `CatalogAppsProvider` (`catalog/apps.py`) serves each one as the
+  resource `ui://staat/<name>`, and a tool whose `app` names it carries
+  `_meta.ui.resourceUri`. The host reads the resource, shows the HTML in a sandboxed iframe and
+  hands it the tool's input and result; the page calls tools through the host and holds no token.
+  Only the HTML (about 1 KB) passes through this server: it is fetched from `html_url` without a
+  token, kept for `catalog.refresh_seconds`, and the last good copy is served while the page is
+  down. The scripts, styles and fonts load from the page's origin, which the resource's CSP
+  (`_meta.ui.csp.resourceDomains`) allows.
+
+- **Context variables.** The catalog also publishes `context`: each variable a name and the token
+  claims it is read from. A tool writes `${context.user_gpn}` in its query, body, headers or error
+  messages, and on every call this server fills it from the caller's validated token. Who the
+  user is never comes from the agent. A new variable is a change in agent-workspace-api's
+  configuration, not here. A tool that names a variable the catalog does not publish is skipped,
+  so it never calls its backend without the user's identity.
 
 `POST /catalog/test` runs a draft record once, as the caller, and answers with a trace. A draft can
 call any path of a backend, and a backend with `auth: app` or `api_key` is called with this
@@ -195,7 +211,9 @@ session affinity is needed. Consequences:
 - Tokens are validated on every request; backends get a token issued for them, never the user's
   own token (except `auth: passthrough`).
 - The agent can only act as the signed-in user: for example the insights service reads the
-  advisor's GPN from the OBO token, it is not a tool argument.
+  advisor's GPN from the OBO token, it is not a tool argument. A backend that needs the GPN or
+  email in the request gets it from a context variable (`${context.user_gpn}`), which this server
+  fills from the validated token; an argument of the same name cannot stand in for it.
 - Path parameters are percent-encoded, so a value cannot reach another path. Redirects are not
   followed: a redirect from an API is usually a sign-in page.
 - `tls.verify` is `false` by default for TLS-inspecting proxies and is logged loudly; set it to
@@ -226,9 +244,10 @@ src/staat_mcp/
     errors.py, tokens.py       BackendError + problem details; JWT display/masking
     runtime.py                 process-wide settings, HTTP client and token broker
   catalog/                     tools as data, from agent-workspace-api (off unless catalog.enabled)
-    specs.py                   BackendSpec, ToolSpec, the ${args.x} templates
+    specs.py                   BackendSpec, ToolSpec, AppSpec, ContextSpec, the ${args.x} / ${context.x} templates
     snapshot.py                Catalog: background refresh with ETag, keeps the last good snapshot
     tool.py                    CatalogProvider, DeclarativeTool
+    apps.py                    CatalogAppsProvider: the catalog's apps as ui:// resources (MCP Apps)
     test_route.py              POST /catalog/test (catalog.admin_users only)
   features/                    one module per business domain, tools named <domain>_<function>
     __init__.py                FEATURES list, mounting, the server instructions the agent reads

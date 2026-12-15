@@ -21,7 +21,7 @@ from ..core.backend import BackendClient, backend
 from ..core.runtime import Runtime, runtime
 from ..core.tokens import SECRET_HEADERS
 from .specs import ToolSpec
-from .tool import execute
+from .tool import context_values, execute
 
 log = structlog.get_logger(__name__)
 
@@ -134,7 +134,10 @@ async def catalog_test(request: Request) -> JSONResponse:
             secret_headers = SECRET_HEADERS | {client.cfg.api_key_header.lower()}
             traced = _traced_runtime(rt, trace, secret_headers)
             client = BackendClient(client.name, client.cfg, traced)
-            data = await execute(spec, body.arguments, client, sse_events=sse_events)
+            # As the caller: ${context.user_gpn} and the others are the tester's own.
+            variables = rt.catalog.snapshot.context if rt.catalog else {}
+            context = context_values(variables, current_user().claims)
+            data = await execute(spec, body.arguments, client, context=context, sse_events=sse_events)
             outcome |= {"ok": True, "result": data}
         except ToolError as exc:
             outcome["error"] = str(exc)

@@ -74,6 +74,7 @@
       "mode": "sse",
       "sse": {"decoder": "text", "text_field": "delta", "progress": "text"},
       "body": {"topic": "${args.topic}", "length": "${args.length}", "language": "en"},
+      "headers": {"X-Requested-By": "${context.user_email}"},
       "errors": [
         {"status": 429, "message": "Too many briefings are being written right now; try again in a minute."}
       ]
@@ -87,5 +88,9 @@
       "html_url": "http://localhost:5174/product_card/index.html",
       "enabled": true
     }
+  ],
+  "context": [
+    {"name": "user_gpn", "description": "The signed-in user's GPN", "claims": ["user_gpn"]},
+    {"name": "user_email", "description": "The signed-in user's email address", "claims": ["email"]}
   ]
 }

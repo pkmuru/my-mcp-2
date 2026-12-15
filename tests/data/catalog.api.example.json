@@ -96,5 +96,12 @@
       "html_url": "https://apps.example.com/order_card/index.html",
       "enabled": true
     }
+  ],
+  "context": [
+    {"name": "user_gpn", "description": "The signed-in user's GPN", "claims": ["user_gpn"]},
+    {"name": "user_email", "description": "The signed-in user's email address", "claims": ["email"]},
+    {"name": "user_upn", "description": "The signed-in user's sign-in name (UPN)", "claims": ["upn", "preferred_username"]},
+    {"name": "user_name", "description": "The signed-in user's display name", "claims": ["name"]},
+    {"name": "user_oid", "description": "The signed-in user's Entra ID object id", "claims": ["oid"]}
   ]
 }

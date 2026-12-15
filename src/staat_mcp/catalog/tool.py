@@ -3,13 +3,16 @@
 CatalogProvider   lists the current snapshot's enabled tools next to the code tools
                   (features/*.py); a code tool keeps its name, the catalog tool is skipped.
                   A tool whose app is served carries `_meta.ui.resourceUri` (apps.py)
-DeclarativeTool   one ToolSpec: render the templates, call the backend through BackendClient
+DeclarativeTool   one ToolSpec: render the templates (the arguments, and the context variables
+                  filled from the caller's token), call the backend through BackendClient
                   (auth, OBO, x-request-id, logging, error text as for code tools), apply the
                   spec's `errors` rules, then `select`
 execute           one call of a spec; also used by POST /catalog/test (test_route.py)
+context_values    the caller's context variables: each from the first of its claims the
+                  validated token carries
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Annotated, Any, Self
 
 import httpx2
@@ -25,11 +28,12 @@ from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 
 from ..core import sse
+from ..core.auth import current_user
 from ..core.backend import BackendClient, backend
-from ..core.errors import BackendError
+from ..core.errors import BackendError, with_reference
 from .apps import app_uri
 from .snapshot import Catalog, Snapshot
-from .specs import SseSpec, ToolSpec, render, render_headers
+from .specs import ContextSpec, SseSpec, ToolSpec, render, render_headers
 
 log = structlog.get_logger(__name__)
 
@@ -52,16 +56,35 @@ def _recording(decoder: sse.Decoder, events: list[dict[str, Any]]) -> sse.Decode
     return decode
 
 
+def context_values(variables: Mapping[str, ContextSpec], claims: Mapping[str, Any]) -> dict[str, str | None]:
+    """Each context variable from the first of its claims that the token carries with a value, as
+    text (a GPN stays a string); None when it carries none of them. `claims` are the caller's
+    validated token's, never anything the agent sent."""
+    values: dict[str, str | None] = {}
+    for name, variable in variables.items():
+        values[name] = None
+        for claim in variable.claims:
+            value = claims.get(claim)
+            if isinstance(value, list):  # a multi-valued claim: its first value
+                value = value[0] if value else None
+            if value is not None and (text := str(value).strip()):
+                values[name] = text
+                break
+    return values
+
+
 async def execute(
     spec: ToolSpec,
     arguments: dict[str, Any],
     client: BackendClient,
     ctx: Context | None = None,
     *,
+    context: dict[str, Any] | None = None,
     sse_events: list[dict[str, Any]] | None = None,
 ) -> Any:
     """Run one tool call; returns what the tool answers (before conversion to MCP content).
 
+    context: the caller's context variables (context_values), for "${context.<name>}".
     sse_events: when given, every backend event is appended to it as received (for the trace).
     """
     missing = [name for name in spec.path_params if arguments.get(name) in (None, "")]
@@ -69,10 +92,23 @@ async def execute(
         raise ToolError(f"Missing required argument(s): {', '.join(missing)}.")
     call: dict[str, Any] = {
         "path_params": {name: arguments[name] for name in spec.path_params},
-        "params": render(spec.query, arguments) or None,
-        "json": render(spec.body, arguments),
-        "headers": render_headers(spec.headers, arguments),
+        "params": render(spec.query, arguments, context) or None,
+        "json": render(spec.body, arguments, context),
+        "headers": render_headers(spec.headers, arguments, context),
     }
+    # A header carries ASCII only; a name such as "Jürg" belongs in the query or body.
+    if not_ascii := sorted(name for name, value in call["headers"].items() if not value.isascii()):
+        log.error(
+            "header value is not ASCII: send such a value in the query or body instead",
+            tool=spec.tool_name,
+            headers=not_ascii,
+        )
+        raise ToolError(
+            with_reference(
+                "This tool cannot send these values to its service: they hold characters it cannot "
+                "carry. The tool's definition needs a change."
+            )
+        )
 
     try:
         if spec.mode == "rest":
@@ -97,7 +133,7 @@ async def execute(
     except BackendError as exc:
         for rule in spec.errors:
             if rule.status == exc.status and (rule.contains is None or rule.contains in exc.body):
-                raise ToolError(render(rule.message, arguments)) from exc
+                raise ToolError(render(rule.message, arguments, context)) from exc
         raise
 
     return data if spec.select is None else jmespath.search(spec.select, data)
@@ -115,10 +151,15 @@ class DeclarativeTool(Tool):
     # The record this tool runs. Tool is a pydantic model that forbids undeclared attributes, so it is
     # a field; SkipJsonSchema and exclude=True keep it out of the model's JSON schema and model_dump().
     spec: Annotated[SkipJsonSchema[ToolSpec], Field(exclude=True)]
+    # The context variables of the snapshot this tool was built from (tools are rebuilt per snapshot).
+    context_vars: Annotated[SkipJsonSchema[dict[str, ContextSpec]], Field(default_factory=dict, exclude=True)]
 
     @classmethod
-    def from_spec(cls, spec: ToolSpec, app_uri: str | None = None) -> Self:
-        """app_uri: the resource of the app that shows the result (apps.py), when it is served."""
+    def from_spec(
+        cls, spec: ToolSpec, app_uri: str | None = None, context: Mapping[str, ContextSpec] | None = None
+    ) -> Self:
+        """app_uri: the resource of the app that shows the result (apps.py), when it is served.
+        context: the catalog's context variables, filled from the caller's token on each call."""
         return cls(
             name=spec.tool_name,
             description=spec.description,  # the API wrote it for the agent: nothing is added here
@@ -127,10 +168,13 @@ class DeclarativeTool(Tool):
             tags={"catalog", spec.group},
             meta={"ui": {"resourceUri": app_uri}} if app_uri else None,
             spec=spec,
+            context_vars=dict(context or {}),
         )
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
-        data = await execute(self.spec, arguments, backend(self.spec.backend), _context())
+        # The caller's context variables, from their validated token: never from the arguments.
+        context = context_values(self.context_vars, current_user().claims)
+        data = await execute(self.spec, arguments, backend(self.spec.backend), _context(), context=context)
         return self.convert_result(data)
 
 
@@ -169,7 +213,9 @@ class CatalogProvider(Provider):
                     log.warning("catalog tool skipped: a code tool has this name", tool=name)
                     continue
                 served_app = spec.app is not None and spec.app in snapshot.apps
-                tools[name] = DeclarativeTool.from_spec(spec, app_uri(spec.app) if served_app else None)
+                tools[name] = DeclarativeTool.from_spec(
+                    spec, app_uri(spec.app) if served_app else None, snapshot.context
+                )
             self._built = (snapshot, tools)
         return self._built[1]
 

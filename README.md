@@ -264,7 +264,7 @@ time it lists the tools. One record is one tool is one backend call
 |---|---|
 | `description` | The text the agent reads, listed unchanged in `tools/list`. In agent-workspace-api an author writes "use when", "not for", "prerequisites" and "returns" as fields of their own; the API joins them into this text before it serves the tool, and keeps the data sensitivity and action type to itself |
 | `path` | `{name}` is filled from the argument of that name, percent-encoded into one segment |
-| `query`, `body`, `headers` | Templates. `"${args.x}"` as the whole value is the argument with its type; inside a longer string it is interpolated as text. Values that end up null or empty are dropped. `query: null` and `headers: null` are the same as `{}` |
+| `query`, `body`, `headers` | Templates. `"${args.x}"` as the whole value is the argument with its type; inside a longer string it is interpolated as text. `"${context.x}"` is a context variable, by the same rules (below). Values that end up null or empty are dropped. `query: null` and `headers: null` are the same as `{}` |
 | `mode: sse`, `sse` | `decoder`: `typed` (default), `text` (with optional `text_field`) or `array`; `progress`: `none`, `text` (decoded pieces) or `raw` (the backend's events unchanged). `text`/`typed` return `{answer, followups}`, `array` the list of `{event, data}` |
 | `select` | Optional JMESPath applied to the answer; without it the backend's JSON is returned as is |
 | `errors` | `{status, contains?, message}`: a matching backend error becomes `message` (a template) for the agent |
@@ -275,6 +275,14 @@ time it lists the tools. One record is one tool is one backend call
   (mime type `text/html;profile=mcp-app`): the HTML is fetched from `html_url` without a token and
   kept for `catalog.refresh_seconds`; its CSP allows the page's own origin, where its scripts,
   styles and fonts come from. A tool whose app is not served is still served, without it.
+- **Context variables** are values this server fills in from the caller's validated token, such
+  as `"body": {"advisorGpn": "${context.user_gpn}"}`. agent-workspace-api lists them in its
+  `catalog.context` (name, description, the token claims to read) and publishes them with the
+  catalog; each takes the first of its claims the user's token (for this server) carries. They are
+  not arguments: the agent neither sees nor sets them. A claim the token lacks leaves the value
+  out, like an empty argument; without auth there is no token, so every one is left out. A tool
+  that names a variable the catalog does not publish is skipped and logged. A header carries ASCII
+  only, so put a name or other free text in the query or body.
 - **Backends** can be catalog records too: the fields of `backends:` plus `name` and `enabled`,
   with `api_key_ref` (a name under `secrets:`) instead of `api_key`.
 - **A Python tool keeps its name.** A catalog tool with the same name is skipped and logged.

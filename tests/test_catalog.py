@@ -613,6 +613,57 @@ async def test_test_route_calls_obo_backends_as_the_caller(api: CatalogAPI) -> N
     assert headers["x-request-id"] == body["request_id"]
 
 
+@pytest.mark.usefixtures("entra")
+async def test_a_draft_runs_with_the_testers_own_context(api: CatalogAPI) -> None:
+    server = build_server(admin_settings(), transport=api)
+    runtime().tokens = FakeTokens(runtime().settings)
+    body = {"advisorGpn": "${context.user_gpn}", "email": "${context.user_email}"}
+    draft = tool_record(method="POST", path="/echo/{thing}", body=body)
+    async with await loaded_http_client(server) as http:
+        response = await http.post(
+            "/catalog/test", json={"tool": draft, "arguments": {"thing": "t1"}}, headers=ADMIN
+        )
+    # The admin's GPN; their token has no email claim, so that value is left out.
+    assert json.loads(response.json()["result"]["body"]) == {"advisorGpn": "012323"}
+
+
+@pytest.mark.usefixtures("entra")
+async def test_a_catalog_tool_fills_context_variables_from_the_callers_token(api: CatalogAPI) -> None:
+    """Over Streamable HTTP, as an agent calls it: the value is the caller's, whatever the agent sends."""
+    gpn_argument = {"type": "object", "properties": {"gpn": {"type": "string"}}}
+    api.payload["tools"].append(
+        tool_record(
+            group="advisor",
+            name="echo",
+            method="POST",
+            path="/echo/advisor",
+            input_schema=gpn_argument,
+            body={"advisorGpn": "${context.user_gpn}", "claimedGpn": "${args.gpn}"},
+        )
+    )
+    server = build_server(admin_settings(), transport=api)
+    runtime().tokens = FakeTokens(runtime().settings)
+    app = server.http_app(path="/mcp", stateless_http=True)
+    call = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "advisor_echo", "arguments": {"gpn": "99999999"}},
+    }
+    headers = bearer("other-token") | {"Accept": "application/json, text/event-stream"}
+    # /mcp needs the app's lifespan (which also loads the catalog); ASGITransport does not start it.
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://staat-mcp") as http,
+    ):
+        response = await http.post("/mcp", json=call, headers=headers)
+    data = next(
+        line.removeprefix("data: ") for line in response.text.splitlines() if line.startswith("data: ")
+    )
+    result = json.loads(json.loads(data)["result"]["content"][0]["text"])
+    assert json.loads(result["body"]) == {"advisorGpn": "12323", "claimedGpn": "99999999"}
+
+
 async def test_health_reports_the_catalog(catalog_server: FastMCP) -> None:
     async with await loaded_http_client(catalog_server) as http:
         health = (await http.get("/health")).json()
