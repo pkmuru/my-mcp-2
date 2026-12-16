@@ -29,6 +29,9 @@ from .specs import AppSpec
 log = structlog.get_logger(__name__)
 
 PAGE_MAX_BYTES = 1_000_000  # a built page is about 1 KB; anything near this is not one
+# Where a chat shows the app at first, when it is not inline: our own key, beside the spec's `ui`.
+# Agent Workspace's chat reads it; other hosts ignore it and place the app themselves.
+DISPLAY_META_KEY = "staat/display"
 
 
 def app_uri(name: str) -> str:
@@ -83,7 +86,8 @@ class AppResource(Resource):
             title=spec.title,
             description=spec.description or None,
             mime_type=UI_MIME_TYPE,
-            meta={"ui": {"csp": {"resourceDomains": [spec.origin]}}},
+            meta={"ui": {"csp": {"resourceDomains": [spec.origin]}}}
+            | ({DISPLAY_META_KEY: spec.display} if spec.display != "inline" else {}),
             tags={"catalog", "app"},
             pages=pages,
             html_url=spec.html_url,

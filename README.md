@@ -270,11 +270,13 @@ time it lists the tools. One record is one tool is one backend call
 | `errors` | `{status, contains?, message}`: a matching backend error becomes `message` (a template) for the agent |
 | `app` | Optional: the name of a catalog app. A host that supports [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) shows the tool's result in that app's page (`_meta.ui.resourceUri: ui://staat/<app>`) |
 
-- **Apps** are catalog records too: `{name, title, description, html_url, enabled}`, one page that
+- **Apps** are catalog records too: `{name, title, description, html_url, enabled, display}`, one page that
   agent-workspace-ui's `staat-mcp-apps` builds. Each is served as the resource `ui://staat/<name>`
   (mime type `text/html;profile=mcp-app`): the HTML is fetched from `html_url` without a token and
   kept for `catalog.refresh_seconds`; its CSP allows the page's own origin, where its scripts,
   styles and fonts come from. A tool whose app is not served is still served, without it.
+  `display: drawer` (the default is `inline`) adds `_meta["staat/display"]: "drawer"` to the
+  resource: Agent Workspace's chat then opens the app in its side panel; other hosts ignore it.
 - **Context variables** are values this server fills in from the caller's validated token, such
   as `"body": {"advisorGpn": "${context.user_gpn}"}`. agent-workspace-api lists them in its
   `catalog.context` (name, description, the token claims to read) and publishes them with the

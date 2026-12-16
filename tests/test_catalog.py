@@ -398,6 +398,16 @@ async def test_an_app_page_that_never_loaded_is_an_error(api: CatalogAPI) -> Non
             await client.read_resource(APP_URI)
 
 
+async def test_an_app_shown_in_the_drawer_says_so_on_its_resource(api: CatalogAPI) -> None:
+    api.payload["apps"][0]["display"] = "drawer"
+    async with Client(build_server(catalog_settings(), transport=api)) as client:
+        [app] = [r for r in await client.list_resources() if str(r.uri) == APP_URI]
+        [page] = await client.read_resource(APP_URI)
+    assert (app.meta or {})["staat/display"] == "drawer"
+    assert (page.meta or {})["staat/display"] == "drawer"
+    assert "staat/display" not in (page.meta or {})["ui"]
+
+
 async def test_a_tool_whose_app_is_not_served_has_no_ui(api: CatalogAPI) -> None:
     api.payload["apps"][0]["enabled"] = False
     async with Client(build_server(catalog_settings(), transport=api)) as client:

@@ -167,6 +167,7 @@ class AppSpec(_Spec):
     description: str = ""
     html_url: str  # the built page, e.g. https://<apps host>/hello/index.html; fetched without a token
     enabled: bool = True
+    display: Literal["inline", "drawer"] = "inline"  # where a chat shows it at first (apps.py)
 
     @field_validator("html_url")
     @classmethod
