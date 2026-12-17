@@ -109,6 +109,13 @@ only. FastMCP does not pass a mounted server's `instructions` to the client, so
   token, kept for `catalog.refresh_seconds`, and the last good copy is served while the page is
   down. The scripts, styles and fonts load from the page's origin, which the resource's CSP
   (`_meta.ui.csp.resourceDomains`) allows.
+- **A tool without a backend only opens its app.** It makes no call: its result is its arguments
+  (`structuredContent`, which the page gets) and a line telling the agent the user was shown the
+  app. So data tools and UI stay apart: the agent calls a data tool for its own reasoning, and a
+  tool like `show_product` when the user should see something. The page fetches its data by
+  calling tools through the host; the app's `tools` list the ones it may call
+  (`_meta["staat/tools"]` on the resource), and Agent Workspace's chat refuses any other. Without
+  its app the tool is not served, as it would do nothing.
 
 - **Context variables.** The catalog also publishes `context`: each variable a name and the token
   claims it is read from. A tool writes `${context.user_gpn}` in its query, body, headers or error

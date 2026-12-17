@@ -6,7 +6,8 @@ CatalogProvider   lists the current snapshot's enabled tools next to the code to
 DeclarativeTool   one ToolSpec: render the templates (the arguments, and the context variables
                   filled from the caller's token), call the backend through BackendClient
                   (auth, OBO, x-request-id, logging, error text as for code tools), apply the
-                  spec's `errors` rules, then `select`
+                  spec's `errors` rules, then `select`. A tool without a backend calls nothing:
+                  it answers with its arguments, which the host hands to its app
 execute           one call of a spec; also used by POST /catalog/test (test_route.py)
 context_values    the caller's context variables: each from the first of its claims the
                   validated token carries
@@ -33,7 +34,7 @@ from ..core.backend import BackendClient, backend
 from ..core.errors import BackendError, with_reference
 from .apps import app_uri
 from .snapshot import Catalog, Snapshot
-from .specs import ContextSpec, SseSpec, ToolSpec, render, render_headers
+from .specs import AppSpec, ContextSpec, SseSpec, ToolSpec, render, render_headers
 
 log = structlog.get_logger(__name__)
 
@@ -87,6 +88,11 @@ async def execute(
     context: the caller's context variables (context_values), for "${context.<name>}".
     sse_events: when given, every backend event is appended to it as received (for the trace).
     """
+    # Only a tool with a backend gets here (DeclarativeTool.run and test_route.py answer the others
+    # themselves), and ToolSpec makes sure such a tool has a path.
+    path = spec.path
+    if path is None:
+        raise ValueError(f"{spec.tool_name} has no backend to call")
     missing = [name for name in spec.path_params if arguments.get(name) in (None, "")]
     if missing:
         raise ToolError(f"Missing required argument(s): {', '.join(missing)}.")
@@ -112,7 +118,7 @@ async def execute(
 
     try:
         if spec.mode == "rest":
-            data = await client.request(spec.method, spec.path, **call)
+            data = await client.request(spec.method, path, **call)
         else:
             options = spec.sse or SseSpec()
             decoder = _decoder(options)
@@ -120,7 +126,7 @@ async def execute(
                 decoder = _recording(decoder, sse_events)
             result = await client.stream(
                 spec.method,
-                spec.path,
+                path,
                 decoder=decoder,
                 ctx=ctx if options.progress != "none" else None,
                 passthrough=options.progress == "raw",
@@ -153,12 +159,14 @@ class DeclarativeTool(Tool):
     spec: Annotated[SkipJsonSchema[ToolSpec], Field(exclude=True)]
     # The context variables of the snapshot this tool was built from (tools are rebuilt per snapshot).
     context_vars: Annotated[SkipJsonSchema[dict[str, ContextSpec]], Field(default_factory=dict, exclude=True)]
+    # The title of the app that shows the result, when it is served: a tool without a backend names it.
+    app_title: Annotated[SkipJsonSchema[str | None], Field(default=None, exclude=True)]
 
     @classmethod
     def from_spec(
-        cls, spec: ToolSpec, app_uri: str | None = None, context: Mapping[str, ContextSpec] | None = None
+        cls, spec: ToolSpec, app: AppSpec | None = None, context: Mapping[str, ContextSpec] | None = None
     ) -> Self:
-        """app_uri: the resource of the app that shows the result (apps.py), when it is served.
+        """app: the app that shows the result (apps.py), when it is served.
         context: the catalog's context variables, filled from the caller's token on each call."""
         return cls(
             name=spec.tool_name,
@@ -166,12 +174,20 @@ class DeclarativeTool(Tool):
             parameters=spec.input_schema,
             annotations=spec.annotations,
             tags={"catalog", spec.group},
-            meta={"ui": {"resourceUri": app_uri}} if app_uri else None,
+            meta={"ui": {"resourceUri": app_uri(app.name)}} if app else None,
             spec=spec,
             context_vars=dict(context or {}),
+            app_title=app.title if app else None,
         )
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
+        if self.spec.backend is None:
+            # Nothing to call: the host shows the app, which gets these arguments as the result. The
+            # model reads only the text, so it knows the user sees something it does not.
+            text = (
+                f'Shown to the user in the app "{self.app_title}". What the app shows is not returned here.'
+            )
+            return ToolResult(content=text, structured_content=arguments)
         # The caller's context variables, from their validated token: never from the arguments.
         context = context_values(self.context_vars, current_user().claims)
         data = await execute(self.spec, arguments, backend(self.spec.backend), _context(), context=context)
@@ -212,10 +228,8 @@ class CatalogProvider(Provider):
                 if name in code_tools:
                     log.warning("catalog tool skipped: a code tool has this name", tool=name)
                     continue
-                served_app = spec.app is not None and spec.app in snapshot.apps
-                tools[name] = DeclarativeTool.from_spec(
-                    spec, app_uri(spec.app) if served_app else None, snapshot.context
-                )
+                app = snapshot.apps.get(spec.app) if spec.app is not None else None
+                tools[name] = DeclarativeTool.from_spec(spec, app, snapshot.context)
             self._built = (snapshot, tools)
         return self._built[1]
 

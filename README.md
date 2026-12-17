@@ -244,8 +244,8 @@ backends:
 
 Publish a record in agent-workspace-api; with `catalog.enabled: true` this server offers it as
 `<group>_<name>` within `catalog.refresh_seconds`, without a restart. An agent sees it the next
-time it lists the tools. One record is one tool is one backend call
-(`tests/data/catalog.example.json` is a full example). How the refresh works:
+time it lists the tools. One record is one tool is one backend call, or none for a tool that only
+opens an app (`tests/data/catalog.example.json` is a full example). How the refresh works:
 [ARCHITECTURE.md](ARCHITECTURE.md#the-catalog).
 
 ```json
@@ -269,14 +269,18 @@ time it lists the tools. One record is one tool is one backend call
 | `select` | Optional JMESPath applied to the answer; without it the backend's JSON is returned as is |
 | `errors` | `{status, contains?, message}`: a matching backend error becomes `message` (a template) for the agent |
 | `app` | Optional: the name of a catalog app. A host that supports [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) shows the tool's result in that app's page (`_meta.ui.resourceUri: ui://staat/<app>`) |
+| no `backend` | The tool calls nothing: it opens its `app` (required), whose page gets the tool's arguments as the result (`structuredContent`), and the agent reads only that the user was shown the app. It has no `method`, `path` or other call field (the API refuses them on publish). Without its app it is not served. The page fetches what it shows by calling tools itself, such as `show_product` in the example, whose page calls `products_get` |
 
-- **Apps** are catalog records too: `{name, title, description, html_url, enabled, display}`, one page that
+- **Apps** are catalog records too: `{name, title, description, html_url, enabled, display, tools}`, one page that
   agent-workspace-ui's `staat-mcp-apps` builds. Each is served as the resource `ui://staat/<name>`
   (mime type `text/html;profile=mcp-app`): the HTML is fetched from `html_url` without a token and
   kept for `catalog.refresh_seconds`; its CSP allows the page's own origin, where its scripts,
   styles and fonts come from. A tool whose app is not served is still served, without it.
   `display: drawer` (the default is `inline`) adds `_meta["staat/display"]: "drawer"` to the
   resource: Agent Workspace's chat then opens the app in its side panel; other hosts ignore it.
+  `tools` names the tools the page may call through the host, as `_meta["staat/tools"]` on the
+  resource: Agent Workspace's chat lets a page call those and the tools that open it, and refuses
+  any other (a page's call runs as the user, without the agent's approval).
 - **Context variables** are values this server fills in from the caller's validated token, such
   as `"body": {"advisorGpn": "${context.user_gpn}"}`. agent-workspace-api lists them in its
   `catalog.context` (name, description, the token claims to read) and publishes them with the
@@ -290,7 +294,8 @@ time it lists the tools. One record is one tool is one backend call
 - **A Python tool keeps its name.** A catalog tool with the same name is skipped and logged.
 - **Try a draft** with `POST /catalog/test` and `{"tool": {...}, "arguments": {...}}`. It runs the
   draft once, as you, and answers `{ok, result, error, trace: {method, url, request_headers,
-  request_body, status, response_body | sse_events, duration_ms}, request_id}`. With auth on, your
+  request_body, status, response_body | sse_events, duration_ms}, request_id}`. A tool without a
+  backend calls nothing: its result is its arguments and the trace is empty. With auth on, your
   GPN must be in `catalog.admin_users` (quoted strings: `['012323']`; keep the list in step with
   agent-workspace-api's) and your token must carry it in the claim `auth.gpn_claim`, an optional
   claim on this server's app registration. Browsers on a `server.cors_origins` origin may call it.

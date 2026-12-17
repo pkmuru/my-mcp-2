@@ -114,7 +114,7 @@ async def test_refresh_200_then_304_then_changed_then_down(api: CatalogAPI) -> N
     assert catalog.status() | {"checked_at": None} == {
         "state": "ok",
         "version": first.version,
-        "tools": 2,
+        "tools": 3,
         "checked_at": None,
     }
 
@@ -177,7 +177,7 @@ async def test_a_bad_record_is_skipped_and_the_others_load(api: CatalogAPI) -> N
         await catalog.refresh()
 
     assert set(catalog.snapshot.backends) == {"products", "briefings"}
-    assert set(catalog.snapshot.tools) == {"products_get", "market_briefing"}
+    assert set(catalog.snapshot.tools) == {"products_get", "market_briefing", "show_product"}
     skipped = {(entry["event"], entry.get("tool") or entry.get("backend")) for entry in logs}
     assert ("catalog backend skipped: invalid", "Bad Name") in skipped
     assert ("catalog tool skipped: invalid", "broken") in skipped
@@ -204,7 +204,7 @@ async def test_catalog_is_fetched_with_the_app_token_when_auth_is_on(api: Catalo
 async def test_catalog_tools_are_listed_next_to_the_code_tools(catalog_server: FastMCP) -> None:
     async with Client(catalog_server) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
-    assert set(tools) == CODE_TOOLS | {"products_get", "market_briefing"}
+    assert set(tools) == CODE_TOOLS | {"products_get", "market_briefing", "show_product"}
     product = tools["products_get"]
     assert product.description is not None
     assert product.description.startswith("Get one product")
@@ -297,6 +297,7 @@ async def test_code_tool_wins_a_name_clash(api: CatalogAPI) -> None:
 async def test_disabled_tools_are_not_listed(api: CatalogAPI) -> None:
     api.payload["tools"][0]["enabled"] = False
     api.payload["backends"][1]["enabled"] = False  # and market_briefing loses its backend
+    api.payload["tools"][2]["enabled"] = False  # show_product
     assert set(await tool_names(build_server(catalog_settings(), transport=api))) == CODE_TOOLS
 
 
@@ -415,6 +416,39 @@ async def test_a_tool_whose_app_is_not_served_has_no_ui(api: CatalogAPI) -> None
         resources = [str(resource.uri) for resource in await client.list_resources()]
     assert "ui" not in (tools["products_get"].meta or {})
     assert APP_URI not in resources
+    assert "show_product" not in tools  # it only opens the app, so without the app it is not served
+
+
+async def test_an_app_lists_the_tools_its_page_may_call(api: CatalogAPI) -> None:
+    async with Client(build_server(catalog_settings(), transport=api)) as client:
+        [app] = [r for r in await client.list_resources() if str(r.uri) == APP_URI]
+        [page] = await client.read_resource(APP_URI)
+    assert (app.meta or {})["staat/tools"] == ["products_get"]
+    assert (page.meta or {})["staat/tools"] == ["products_get"]
+
+    api.payload["apps"][0]["tools"] = []
+    async with Client(build_server(catalog_settings(), transport=api)) as client:
+        [page] = await client.read_resource(APP_URI)
+    assert "staat/tools" not in (page.meta or {})
+
+
+async def test_a_tool_without_a_backend_opens_its_app_with_its_arguments(
+    catalog_server: FastMCP, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_backend(name: str) -> None:
+        raise AssertionError(f"called the backend {name}")
+
+    monkeypatch.setattr("staat_mcp.catalog.tool.backend", no_backend)
+    async with Client(catalog_server) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        result = await client.call_tool("show_product", {"sku": "A-100"})
+
+    assert (tools["show_product"].meta or {})["ui"] == {"resourceUri": APP_URI}
+    assert result.structured_content == {"sku": "A-100"}  # what the app gets as the result
+    [text] = result.content
+    assert text.text == (  # type: ignore[union-attr]
+        'Shown to the user in the app "Product card". What the app shows is not returned here.'
+    )
 
 
 # --- POST /catalog/test and /health ------------------------------------------------------------
@@ -484,13 +518,33 @@ async def test_try_a_draft_sse_tool_redacts_the_api_key(catalog_server: FastMCP)
     assert "k3y" not in json.dumps(body)
 
 
+async def test_try_a_tool_without_a_backend(catalog_server: FastMCP) -> None:
+    """It calls nothing: the answer is its arguments, as the app gets them, with an empty trace."""
+    draft = example()["tools"][2] | {"enabled": False}
+    async with await loaded_http_client(catalog_server) as http:
+        response = await http.post("/catalog/test", json={"tool": draft, "arguments": {"sku": "A-100"}})
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["ok"], body["result"], body["error"]) == (True, {"sku": "A-100"}, None)
+    assert body["trace"] == {
+        "method": None,
+        "url": None,
+        "request_headers": None,
+        "request_body": None,
+        "status": None,
+        "duration_ms": 0,
+        "response_body": None,
+    }
+    assert len(body["request_id"]) == 12
+
+
 async def test_invalid_test_request(catalog_server: FastMCP) -> None:
     async with await loaded_http_client(catalog_server) as http:
         response = await http.post("/catalog/test", json={"tool": {"name": "x"}, "argumnts": {}})
     assert response.status_code == 422
     problems = response.json()["problems"]
     assert "argumnts: Extra inputs are not permitted" in problems
-    assert "tool.path: Field required" in problems
+    assert "tool.group: Field required" in problems
 
 
 AUTH_ON = {"enabled": True, "tenant_id": "tid", "client_id": "cid", "client_secret": "secret"}
@@ -680,7 +734,7 @@ async def test_health_reports_the_catalog(catalog_server: FastMCP) -> None:
     assert health["status"] == "ok"
     assert health["catalog"]["state"] == "ok"
     assert health["catalog"]["version"] == "r42-2026-11-27T09:14:05Z"
-    assert health["catalog"]["tools"] == 2
+    assert health["catalog"]["tools"] == 3
 
 
 @pytest.mark.usefixtures("entra")

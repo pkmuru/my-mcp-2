@@ -1,5 +1,8 @@
 """POST /catalog/test: run a draft ToolSpec once, as the caller, and answer with a trace of the call.
 
+A tool without a backend calls nothing: the answer is its arguments, as the MCP server's tool gives
+them to its app, with an empty trace.
+
 The draft can name any method and path, and a backend with auth `app` or `api_key` is called with
 THIS server's credentials, so with auth on only the GPNs in catalog.admin_users may run it.
 """
@@ -122,6 +125,12 @@ async def catalog_test(request: Request) -> JSONResponse:
     }
     sse_events: list[dict[str, Any]] = []
     request_id = uuid.uuid4().hex[:12]
+    if spec.backend is None:
+        # Nothing to call: the tool answers with its arguments (tool.py), so the trace stays empty.
+        trace |= {"duration_ms": 0, "response_body": None}
+        return JSONResponse(
+            {"ok": True, "result": body.arguments, "error": None, "trace": trace, "request_id": request_id}
+        )
     outcome: dict[str, Any] = {"ok": False, "result": None, "error": None}
     with structlog.contextvars.bound_contextvars(
         request_id=request_id, tool=spec.tool_name, user=current_user().id, test=True

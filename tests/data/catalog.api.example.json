@@ -86,6 +86,28 @@
         {"status": 400, "contains": "invalid id", "message": "Order ids look like A-1001."}
       ],
       "app": "order_card"
+    },
+    {
+      "name": "order",
+      "group": "show",
+      "description": "Show the user one order in the order card. Example: order_id \"A-1001\".",
+      "annotations": {"readOnlyHint": true},
+      "enabled": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {"type": "string", "description": "The order id, e.g. A-1001."}
+        },
+        "required": ["order_id"]
+      },
+      "mode": "rest",
+      "sse": null,
+      "query": null,
+      "body": null,
+      "headers": null,
+      "select": null,
+      "errors": [],
+      "app": "order_card"
     }
   ],
   "apps": [
@@ -94,7 +116,8 @@
       "title": "Order",
       "description": "One order: its status, amount and customer.",
       "html_url": "https://apps.example.com/order_card/index.html",
-      "enabled": true
+      "enabled": true,
+      "tools": ["orders_get"]
     }
   ],
   "context": [

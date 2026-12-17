@@ -78,6 +78,28 @@
       "errors": [
         {"status": 429, "message": "Too many briefings are being written right now; try again in a minute."}
       ]
+    },
+    {
+      "name": "product",
+      "group": "show",
+      "enabled": true,
+      "description": "Show the user one product in the product card, which looks it up itself. To know its price or stock yourself, use products_get.",
+      "annotations": {"readOnlyHint": true},
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "sku": {"type": "string", "description": "Article number, e.g. A-100"}
+        },
+        "required": ["sku"]
+      },
+      "mode": "rest",
+      "sse": null,
+      "query": null,
+      "body": null,
+      "headers": null,
+      "select": null,
+      "errors": [],
+      "app": "product_card"
     }
   ],
   "apps": [
@@ -86,7 +108,8 @@
       "title": "Product card",
       "description": "One product: name, price and stock.",
       "html_url": "http://localhost:5174/product_card/index.html",
-      "enabled": true
+      "enabled": true,
+      "tools": ["products_get"]
     }
   ],
   "context": [

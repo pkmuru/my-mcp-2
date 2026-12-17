@@ -10,8 +10,10 @@ is the shared example both projects test against.
                  (ServedTool in the API). Its `description` is the finished text the agent
                  reads: the API joins "when to use", "not for" and the other sections an author
                  writes into it, and this server adds nothing. `app` names the AppSpec a host
-                 shows the tool's result in.
-    AppSpec      an MCP app: a page staat-mcp-apps builds, served as the resource ui://staat/<name>
+                 shows the tool's result in. A tool without a backend calls nothing: it opens its
+                 app, which gets the tool's arguments (tool.py)
+    AppSpec      an MCP app: a page staat-mcp-apps builds, served as the resource ui://staat/<name>.
+                 `tools` are the tools its page may call through the host (apps.py)
     ContextSpec  a context variable: a value this server fills in from the caller's validated token
                  (the first of `claims` the token carries), e.g. user_gpn. The API's
                  catalog.context lists them; the agent never sees or sets them
@@ -93,9 +95,9 @@ class ToolSpec(_Spec):
     annotations: Annotations | None = None
     enabled: bool = True
     input_schema: dict[str, Any] = {"type": "object", "properties": {}}
-    backend: BackendName
-    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
-    path: str
+    backend: BackendName | None = None  # None: the tool calls nothing and opens its app
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"  # ignored without a backend
+    path: str | None = None  # needed with a backend
     mode: Literal["rest", "sse"] = "rest"
     sse: SseSpec | None = None
     query: dict[str, Any] = {}
@@ -111,7 +113,7 @@ class ToolSpec(_Spec):
 
     @property
     def path_params(self) -> list[str]:
-        return PLACEHOLDER.findall(self.path)
+        return PLACEHOLDER.findall(self.path or "")
 
     @property
     def context_names(self) -> set[str]:
@@ -133,7 +135,9 @@ class ToolSpec(_Spec):
 
     @field_validator("path")
     @classmethod
-    def _path(cls, value: str) -> str:
+    def _path(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
         if not value.startswith("/"):
             raise ValueError("must start with /")
         if "{" in PLACEHOLDER.sub("", value) or "}" in PLACEHOLDER.sub("", value):
@@ -158,6 +162,16 @@ class ToolSpec(_Spec):
             self.sse = SseSpec()
         return self
 
+    @model_validator(mode="after")
+    def _a_call_or_an_app(self) -> Self:
+        """A tool with a backend calls it, so it needs a path. A tool without one calls nothing and
+        only opens its app, so it needs the app. (The API checks the rest when it is published.)"""
+        if self.backend is not None and self.path is None:
+            raise ValueError("path is required with a backend")
+        if self.backend is None and self.app is None:
+            raise ValueError("a tool without a backend opens an app: app is required")
+        return self
+
 
 class AppSpec(_Spec):
     """An MCP app: the page a host shows a tool's result in (catalog/apps.py serves it)."""
@@ -168,6 +182,8 @@ class AppSpec(_Spec):
     html_url: str  # the built page, e.g. https://<apps host>/hello/index.html; fetched without a token
     enabled: bool = True
     display: Literal["inline", "drawer"] = "inline"  # where a chat shows it at first (apps.py)
+    # The tools (<group>_<name>) its page may call through the host, besides the tools that open it.
+    tools: list[ToolPart] = []
 
     @field_validator("html_url")
     @classmethod

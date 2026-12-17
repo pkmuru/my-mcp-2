@@ -2,7 +2,11 @@
 
 A tool that names an app carries `_meta.ui.resourceUri` = ui://staat/<app> (tool.py). When the tool
 is called, the host reads that resource and shows its HTML in a sandboxed iframe, then hands the page
-the tool's input and result.
+the tool's input and result. A tool without a backend only opens its app: its result is its arguments.
+
+The page gets its own data by calling tools through the host. The app's `tools` list the ones it may
+call (`_meta["staat/tools"]`): Agent Workspace's chat allows those and the tools that open the app,
+and refuses any other.
 
 The HTML is the page staat-mcp-apps builds and deploys (`html_url`, about 1 KB). It is fetched
 without a token, kept for catalog.refresh_seconds, and the last good copy is served while the page
@@ -12,6 +16,7 @@ resource's CSP allows (`_meta.ui.csp.resourceDomains`); they never pass through 
 
 import time
 from collections.abc import Sequence
+from typing import Any
 
 import structlog
 from fastmcp.apps import UI_MIME_TYPE
@@ -32,6 +37,8 @@ PAGE_MAX_BYTES = 1_000_000  # a built page is about 1 KB; anything near this is 
 # Where a chat shows the app at first, when it is not inline: our own key, beside the spec's `ui`.
 # Agent Workspace's chat reads it; other hosts ignore it and place the app themselves.
 DISPLAY_META_KEY = "staat/display"
+# The tools the page may call through the host, besides the tools that open it: our own key too.
+TOOLS_META_KEY = "staat/tools"
 
 
 def app_uri(name: str) -> str:
@@ -80,14 +87,19 @@ class AppResource(Resource):
 
     @classmethod
     def from_spec(cls, spec: AppSpec, pages: Pages) -> "AppResource":
+        # The page may load its scripts, styles and fonts from its own origin.
+        meta: dict[str, Any] = {"ui": {"csp": {"resourceDomains": [spec.origin]}}}
+        if spec.display != "inline":
+            meta[DISPLAY_META_KEY] = spec.display
+        if spec.tools:
+            meta[TOOLS_META_KEY] = list(spec.tools)
         return cls(
             uri=app_uri(spec.name),
             name=spec.name,
             title=spec.title,
             description=spec.description or None,
             mime_type=UI_MIME_TYPE,
-            meta={"ui": {"csp": {"resourceDomains": [spec.origin]}}}
-            | ({DISPLAY_META_KEY: spec.display} if spec.display != "inline" else {}),
+            meta=meta,
             tags={"catalog", "app"},
             pages=pages,
             html_url=spec.html_url,

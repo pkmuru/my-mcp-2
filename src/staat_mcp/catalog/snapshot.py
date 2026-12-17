@@ -117,7 +117,16 @@ def build_snapshot(payload: Any, settings: Settings, etag: str | None = None) ->
         if tool.tool_name in tools:
             log.error("catalog tool skipped: the catalog has another tool of this name", tool=tool.tool_name)
             continue
-        if tool.backend not in backends and tool.backend not in settings.backends:
+        if tool.backend is None:
+            # It calls nothing and only opens its app: without the app it would do nothing at all.
+            if tool.app not in apps:
+                log.error(
+                    "catalog tool skipped: it has no backend and its app is not published or enabled",
+                    tool=tool.tool_name,
+                    app=tool.app,
+                )
+                continue
+        elif tool.backend not in backends and tool.backend not in settings.backends:
             log.error(
                 "catalog tool skipped: its backend is not published or configured",
                 tool=tool.tool_name,

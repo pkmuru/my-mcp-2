@@ -52,13 +52,16 @@ def test_example_catalog_loads_completely() -> None:
     assert snapshot.version == "r42-2026-11-27T09:14:05Z"
     assert snapshot.etag == '"e1"'
     assert set(snapshot.backends) == {"products", "briefings"}
-    assert set(snapshot.tools) == {"products_get", "market_briefing"}
+    assert set(snapshot.tools) == {"products_get", "market_briefing", "show_product"}
     assert {tool.mode for tool in snapshot.tools.values()} == {"rest", "sse"}
     # The API key is resolved from this server's secrets, never carried by the catalog.
     assert snapshot.backends["briefings"].api_key.get_secret_value() == "k3y"
     assert set(snapshot.apps) == {"product_card"}
     assert snapshot.tools["products_get"].app == "product_card"
     assert snapshot.apps["product_card"].origin == "http://localhost:5174"
+    assert snapshot.apps["product_card"].tools == ["products_get"]
+    show = snapshot.tools["show_product"]
+    assert (show.backend, show.path, show.app) == (None, None, "product_card")
     assert set(snapshot.context) == {"user_gpn", "user_email"}
     assert snapshot.tools["market_briefing"].context_names == {"user_email"}
 
@@ -87,6 +90,11 @@ def test_apps_are_skipped_when_invalid_or_disabled_and_optional() -> None:
     warning = next(entry for entry in logs if entry["log_level"] == "warning")
     assert warning["event"].startswith("catalog tool served without its app")
     assert (warning["tool"], warning["app"]) == ("products_get", "product_card")
+    # A tool without a backend only opens its app: without the app it is not served at all.
+    assert "show_product" not in snapshot.tools
+    error = next(entry for entry in logs if entry["log_level"] == "error")
+    assert error["event"] == "catalog tool skipped: it has no backend and its app is not published or enabled"
+    assert (error["tool"], error["app"]) == ("show_product", "product_card")
 
 
 def test_context_variables_are_skipped_when_invalid_and_optional() -> None:
@@ -111,7 +119,7 @@ def test_context_variables_are_skipped_when_invalid_and_optional() -> None:
     with capture_logs() as logs:
         snapshot = build_snapshot(payload, settings_for(secrets={"briefings_api_key": "k3y"}))
     assert snapshot.context == {}
-    assert set(snapshot.tools) == {"products_get"}
+    assert set(snapshot.tools) == {"products_get", "show_product"}
     error = next(entry for entry in logs if entry["log_level"] == "error")
     assert error["event"].startswith("catalog tool skipped: it names context variables")
     assert (error["tool"], error["context"]) == ("market_briefing", ["user_email"])
@@ -130,12 +138,15 @@ def test_agent_workspace_api_example_loads_completely() -> None:
     assert [(tool.query, tool.headers) for tool in tools] == [
         ({}, {"Accept": "text/event-stream"}),
         ({"lines": "${args.include_lines}"}, {}),  # "headers": null
+        ({}, {}),  # show_order: no backend, so no call
     ]
     with capture_logs() as logs:
         snapshot = build_snapshot(payload, settings_for())
     assert [entry for entry in logs if entry["log_level"] in ("warning", "error")] == []
     assert set(snapshot.backends) == {"assistant", "orders"}
-    assert sorted(snapshot.tools) == ["assistant_ask", "orders_get"]
+    assert sorted(snapshot.tools) == ["assistant_ask", "orders_get", "show_order"]
+    assert snapshot.tools["show_order"].backend is None
+    assert snapshot.apps["order_card"].tools == ["orders_get"]
 
 
 def test_catalog_records_carry_no_secrets() -> None:
@@ -174,11 +185,31 @@ def test_missing_secret_is_a_warning_not_a_skip() -> None:
         ({"annotations": {"readOnlyHnt": True}}, "readOnlyHnt"),
         ({"name": "Get"}, "should match pattern"),
         ({"surprise": 1}, "Extra inputs"),
+        ({"path": None}, "path is required with a backend"),
     ],
 )
 def test_invalid_tool_specs(fields: dict[str, Any], problem: str) -> None:
     with pytest.raises(ValidationError, match=problem):
         tool_spec(**fields)
+
+
+def app_tool(**fields: Any) -> ToolSpec:
+    """A tool without a backend: it calls nothing and opens its app."""
+    return ToolSpec.model_validate(
+        {"name": "card", "group": "show", "description": "Show a card.", "app": "card"} | fields
+    )
+
+
+def test_a_tool_without_a_backend_opens_an_app() -> None:
+    # As the API publishes it: no backend, method or path; the other call fields empty or null.
+    spec = app_tool(mode="rest", sse=None, query=None, body=None, headers=None, select=None, errors=[])
+    assert (spec.backend, spec.path, spec.app) == (None, None, "card")
+    assert spec.path_params == []
+
+
+def test_a_tool_without_a_backend_needs_its_app() -> None:
+    with pytest.raises(ValidationError, match="a tool without a backend opens an app: app is required"):
+        app_tool(app=None)
 
 
 def test_sse_mode_gets_default_sse_options() -> None:
